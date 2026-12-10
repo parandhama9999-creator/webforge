@@ -9,7 +9,8 @@ Version: **0.2.0** — four bulk-forming and three sheet-forming processes.
 ## Desktop app
 
 Everything runs offline in a native window; projects, CSV files and PNG snapshots
-use the operating system's save/open dialogs.
+use the operating system's save/open dialogs. A `.forge.json` project can also be
+dropped straight onto the window to open it.
 
 ### Install a prebuilt build
 

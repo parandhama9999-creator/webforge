@@ -4,6 +4,8 @@
   "version": "0.2.0",
   "identifier": "app.webforge.desktop",
   "build": {
+    "beforeBuildCommand": "node scripts/stage-web.mjs",
+    "beforeDevCommand": "node scripts/stage-web.mjs",
     "frontendDist": "../dist-web"
   },
   "app": {

@@ -5,6 +5,7 @@
   "description": "WebForge desktop metal-forming application (Rust + Tauri 2)",
   "license": "MIT",
   "scripts": {
+    "stage": "node scripts/stage-web.mjs",
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",

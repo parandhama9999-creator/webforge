@@ -30,6 +30,21 @@ FS.app = (function () {
     FS.ui.onOpen(openProject);
     $('fileInput').addEventListener('change', openFile);
 
+    // Drop a .forge.json on the window to open it (desktop shell only).
+    if (isDesktop && TAURI.event && TAURI.event.listen) {
+      try {
+        TAURI.event.listen('tauri://drag-drop', (e) => {
+          const paths = e && e.payload && e.payload.paths;
+          if (!paths || !paths.length) return;
+          const file = paths.find((p) => /\.json$/i.test(p));
+          if (!file) return;
+          invoke('read_text', { path: file })
+            .then(loadProjectText)
+            .catch((err) => FS.ui.toast('Could not read project: ' + err));
+        });
+      } catch (err) { /* drag-drop is optional */ }
+    }
+
     $('viewTools').addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (b) FS.view.setView(b.dataset.view);
