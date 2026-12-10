@@ -8,6 +8,9 @@ FS.app = (function () {
   let playing = false;
   let playTimer = null;
   const $ = (id) => document.getElementById(id);
+  const TAURI = (typeof window !== 'undefined' && window.__TAURI__) ? window.__TAURI__ : null;
+  const invoke = TAURI && TAURI.core && TAURI.core.invoke ? TAURI.core.invoke.bind(TAURI.core) : null;
+  const isDesktop = !!invoke;
 
   function boot() {
     FS.view.init();
@@ -24,7 +27,7 @@ FS.app = (function () {
     FS.ui.onFieldChange((key) => { FS.view.setField(key); FS.ui.updateFrame(FS.view.getCurrentFrame()); });
 
     FS.ui.onSave(save);
-    FS.ui.onOpen(() => $('fileInput').click());
+    FS.ui.onOpen(openProject);
     $('fileInput').addEventListener('change', openFile);
 
     $('viewTools').addEventListener('click', (e) => {
@@ -115,87 +118,139 @@ FS.app = (function () {
     return String(s || 'webforge').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'webforge';
   }
 
+  // Native save dialog + Rust file write when running inside the Tauri shell.
+  // Dialog commands are called through IPC so no plugin JS bundle is needed.
+  function dialogSave(defaultPath, filters) {
+    return invoke('plugin:dialog|save', { options: { defaultPath, filters } });
+  }
+  function dialogOpen(filters) {
+    return invoke('plugin:dialog|open', { options: { multiple: false, directory: false, filters } });
+  }
+
+  function desktopSave(defaultName, contents, filters, binary) {
+    return dialogSave(defaultName, filters).then((path) => {
+      if (!path) return false;
+      return binary
+        ? invoke('save_png', { path, dataBase64: contents })
+        : invoke('save_text', { path, contents });
+    }).then((r) => r !== false);
+  }
+
   function save() {
     if (!project) { FS.ui.toast('Run a simulation first'); return; }
     project.name = FS.ui.getProjectName();
-    U.download(slug(project.name) + '.forge.json', JSON.stringify(project, null, 2));
-    FS.ui.toast('Project saved');
+    const text = JSON.stringify(project, null, 2);
+    const fileName = slug(project.name) + '.forge.json';
+    if (isDesktop) {
+      desktopSave(fileName, text, [{ name: 'WebForge project', extensions: ['json'] }])
+        .then((ok) => { if (ok) FS.ui.toast('Project saved'); })
+        .catch((err) => FS.ui.toast('Save failed: ' + err));
+    } else {
+      U.download(fileName, text);
+      FS.ui.toast('Project saved');
+    }
+  }
+
+  function loadProjectText(text) {
+    try {
+      const p = JSON.parse(text);
+      FS.ui.applyProject(p);
+      FS.ui.setStatus('Project loaded — running…');
+      run();
+      return true;
+    } catch (err) {
+      FS.ui.toast('Could not read project: ' + err.message);
+      return false;
+    }
+  }
+
+  function openProject() {
+    if (!isDesktop) { $('fileInput').click(); return; }
+    dialogOpen([{ name: 'WebForge project', extensions: ['json'] }])
+      .then((path) => (path ? invoke('read_text', { path }) : null))
+      .then((text) => { if (text != null) loadProjectText(text); })
+      .catch((err) => FS.ui.toast('Could not read project: ' + err));
   }
 
   function openFile(e) {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
     const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const p = JSON.parse(reader.result);
-        FS.ui.applyProject(p);
-        FS.ui.setStatus('Project loaded — running…');
-        run();
-      } catch (err) {
-        FS.ui.toast('Could not read project: ' + err.message);
-      }
-      e.target.value = '';
-    };
+    reader.onload = () => { loadProjectText(reader.result); e.target.value = ''; };
     reader.readAsText(f);
+  }
+
+  function saveCSV(fileName, text) {
+    if (isDesktop) {
+      desktopSave(fileName, text, [{ name: 'CSV', extensions: ['csv'] }])
+        .then((ok) => { if (ok) FS.ui.toast('CSV exported'); })
+        .catch((err) => FS.ui.toast('CSV export failed: ' + err));
+    } else {
+      U.download(fileName, text, 'text/csv');
+      FS.ui.toast('CSV exported');
+    }
   }
 
   function exportCSV(res) {
     const name = slug(FS.ui.getProjectName());
     let text = '';
+    let fileName = name + '-export.csv';
     if (res.frames && res.chart) {
       text = 'stroke_mm,load_kN,pressure_MPa\n';
       res.frames.forEach((f) => { text += `${f.stroke.toFixed(4)},${f.load.toFixed(4)},${f.pressure.toFixed(4)}\n`; });
-      U.download(name + '-load-stroke.csv', text, 'text/csv');
+      fileName = name + '-load-stroke.csv';
     } else if (res.profile) {
       const pr = res.profile;
       const keys = Object.keys(pr.fields);
-      let head = 'r_mm,z_mm' + (pr.s ? ',arc_length_mm' : '') + keys.map((k) => ',' + k).join('');
+      const head = 'r_mm,z_mm' + (pr.s ? ',arc_length_mm' : '') + keys.map((k) => ',' + k).join('');
       for (let i = 0; i < pr.r.length; i++) {
         let row = `${pr.r[i].toFixed(4)},${pr.z[i].toFixed(4)}`;
         if (pr.s) row += `,${pr.s[i].toFixed(4)}`;
         keys.forEach((k) => { row += `,${(pr.fields[k][i] || 0).toFixed(6)}`; });
         text += row + '\n';
       }
-      U.download(name + '-profile.csv', head + '\n' + text, 'text/csv');
+      text = head + '\n' + text;
+      fileName = name + '-profile.csv';
     } else if (res.diagram) {
       const dg = res.diagram;
       const keys = Object.keys(dg.fields);
-      let head = 'x_mm,y_mm' + keys.map((k) => ',' + k).join('');
+      const head = 'x_mm,y_mm' + keys.map((k) => ',' + k).join('');
       for (let i = 0; i < dg.pts.length; i++) {
         let row = `${dg.pts[i][0].toFixed(4)},${dg.pts[i][1].toFixed(4)}`;
         keys.forEach((k) => { row += `,${(dg.fields[k][i] || 0).toFixed(6)}`; });
         text += row + '\n';
       }
-      U.download(name + '-outline.csv', head + '\n' + text, 'text/csv');
+      text = head + '\n' + text;
+      fileName = name + '-outline.csv';
     } else if (res.summary) {
       text = 'quantity,value\n' + res.summary.map((r) => `"${r.k}","${String(r.v).replace(/"/g, '')}"`).join('\n');
-      U.download(name + '-summary.csv', text, 'text/csv');
+      fileName = name + '-summary.csv';
     }
-    FS.ui.toast('CSV exported');
+    saveCSV(fileName, text);
   }
 
   function snapshot() {
     try {
       const data = FS.view.screenshot();
-      const a = document.createElement('a');
-      a.href = data;
-      a.download = slug(FS.ui.getProjectName()) + '.png';
-      document.body.appendChild(a); a.click(); a.remove();
-      FS.ui.toast('Snapshot saved');
+      const fileName = slug(FS.ui.getProjectName()) + '.png';
+      if (isDesktop) {
+        const b64 = String(data).split(',')[1] || '';
+        desktopSave(fileName, b64, [{ name: 'PNG image', extensions: ['png'] }], true)
+          .then((ok) => { if (ok) FS.ui.toast('Snapshot saved'); })
+          .catch((err) => FS.ui.toast('Snapshot failed: ' + err));
+      } else {
+        const a = document.createElement('a');
+        a.href = data;
+        a.download = fileName;
+        document.body.appendChild(a); a.click(); a.remove();
+        FS.ui.toast('Snapshot saved');
+      }
     } catch (err) {
       FS.ui.toast('Snapshot failed: ' + err.message);
     }
   }
 
   window.addEventListener('DOMContentLoaded', boot);
-
-  // Installable offline PWA (skipped on file:// where service workers are unavailable).
-  if (typeof navigator !== 'undefined' && typeof location !== 'undefined' && 'serviceWorker' in navigator && location.protocol !== 'file:') {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('sw.js').catch(() => {});
-    });
-  }
 
   return { run };
 })();

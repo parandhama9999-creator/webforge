@@ -1,0 +1,58 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "WebForge",
+  "version": "0.2.0",
+  "identifier": "app.webforge.desktop",
+  "build": {
+    "frontendDist": "../dist-web"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "WebForge \u2014 Forming Simulation",
+        "width": 1500,
+        "height": 950,
+        "minWidth": 960,
+        "minHeight": 620,
+        "resizable": true,
+        "maximized": false,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "dmg",
+      "deb",
+      "appimage"
+    ],
+    "publisher": "WebForge",
+    "category": "DeveloperTool",
+    "shortDescription": "Metal-forming process estimator",
+    "longDescription": "WebForge is an independent, offline desktop application for engineering estimates of bulk and sheet metal forming: upsetting, forward and backward extrusion, closed-die forging, deep drawing, bending and blanking.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "both",
+        "startMenuFolder": "WebForge",
+        "languages": [
+          "English"
+        ]
+      }
+    }
+  }
+}

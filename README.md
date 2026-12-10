@@ -1,28 +1,47 @@
 # WebForge
 
-Independent metal-forming process estimator that runs entirely in a browser.
-It is a **standalone** app (it does not load or depend on WebCAD). No build step,
-no server-side code, no third-party solver.
+Independent metal-forming process estimator, packaged as a **native desktop
+application** (Rust + Tauri 2). Standalone: it does not load or depend on WebCAD
+and includes no third-party solver code — only three.js (MIT) for rendering.
 
-Version: **0.2.0** — three forging processes, three sheet processes, full process design.
+Version: **0.2.0** — four bulk-forming and three sheet-forming processes.
 
-## How to run
+## Desktop app
 
-Open `index.html` directly (`file://` works), or serve this folder:
+Everything runs offline in a native window; projects, CSV files and PNG snapshots
+use the operating system's save/open dialogs.
+
+### Install a prebuilt build
+
+Download the installer for your platform from the repository's **Releases** page
+(or the **Actions** run artifacts):
+
+| Platform | File |
+| --- | --- |
+| Windows | `WebForge_0.2.0_x64-setup.exe` (NSIS) |
+| macOS (Apple Silicon) | `WebForge_0.2.0_aarch64.dmg` |
+| Linux | `webforge_0.2.0_amd64.deb`, `WebForge_0.2.0_amd64.AppImage` |
+
+### Build from source
+
+Requirements: Rust (stable, 1.77+), Node 20+, and the Tauri system
+dependencies for your OS
+(<https://tauri.app/start/prerequisites/>).
 
 ```sh
-python3 -m http.server 8080
-# then open http://127.0.0.1:8080/
+npm install
+npm run dev      # development window with hot reload
+npm run build    # release installers in src-tauri/target/release/bundle/
 ```
 
-The first simulation runs automatically, then any parameter change is applied
-with **Run**.
+`src-tauri/build.rs` stages `index.html`, `css/`, `js/`, `vendor/` and the icon
+into `dist-web/`, which is the window's asset root — no bundler or dev server is
+used for the renderer. Installers are produced automatically by
+`.github/workflows/build-desktop.yml` on every `v*` tag (and on manual dispatch).
 
-### Install as an app (offline)
-
-When served over `http://` or `https://`, WebForge is a PWA: open it in the
-phone browser and use **Add to Home screen**. It then runs offline from the
-cache (`sw.js`). The GitHub Pages build is installable directly.
+The renderer still opens in a plain browser for quick testing
+(`index.html` or `python3 -m http.server`), where save/open falls back to the
+browser download/file picker.
 
 ## Modules
 
@@ -71,9 +90,17 @@ js/solvers.js     process definitions and solvers
 js/view3d.js      three.js scene, playback, orbit/pinch controls
 js/charts.js      load–stroke and FLD canvas charts
 js/ui.js          parameter forms, result tabs, export
-js/app.js         wiring, playback, save/open project
-vendor/three.min.js, vendor/three.LICENSE  (three.js r147, MIT)
-manifest.webmanifest, icon.svg, sw.js  (installable offline PWA)
+js/app.js         wiring, playback, save/open project, native dialogs
+vendor/three.min.js, vendor/three.LICENSE   (three.js r147, MIT)
+icon.svg
+package.json              Tauri CLI scripts
+scripts/make-icons.py     generates the PNG/ICO/ICNS icon set
+src-tauri/                Rust shell (window, IPC, bundle config)
+  src/lib.rs              save_text / read_text / save_png commands
+  build.rs                stages the renderer into dist-web/
+  tauri.conf.json         window, CSP, bundle targets
+  capabilities/           IPC permissions
+.github/workflows/build-desktop.yml   Windows / macOS / Linux installers
 ```
 
 A project file is a small JSON document (`*.forge.json`) containing the process,
