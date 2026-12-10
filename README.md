@@ -14,14 +14,20 @@ dropped straight onto the window to open it.
 
 ### Install a prebuilt build
 
-Download the installer for your platform from the repository's **Releases** page
-(or the **Actions** run artifacts):
+Download the installer for your platform from the
+[**v0.2.0 release**](https://github.com/parandhama9999-creator/webforge/releases/tag/v0.2.0)
+(or the per-platform **Actions** artifacts):
 
 | Platform | File |
 | --- | --- |
 | Windows | `WebForge_0.2.0_x64-setup.exe` (NSIS) |
 | macOS (Apple Silicon) | `WebForge_0.2.0_aarch64.dmg` |
 | Linux | `webforge_0.2.0_amd64.deb`, `WebForge_0.2.0_amd64.AppImage` |
+
+The builds are not code-signed. On Windows, SmartScreen may ask for
+**More info → Run anyway**. On macOS, right-click the app → **Open** the first
+time (or `xattr -dr com.apple.quarantine /Applications/WebForge.app`). On Linux,
+`chmod +x WebForge_0.2.0_amd64.AppImage` before running it.
 
 ### Build from source
 
