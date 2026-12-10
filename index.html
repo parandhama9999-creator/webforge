@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>WebForge — Forming Simulation</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+
+  <header id="topbar">
+    <button class="iconbtn only-mobile" id="btnLeft" title="Setup">☰</button>
+    <div class="brand"><span class="logo">▰</span> WebForge <small>forming simulation</small></div>
+    <input id="projName" class="projname" value="Untitled project" spellcheck="false">
+    <div class="actions">
+      <button class="btn" id="btnOpen" title="Open project">Open</button>
+      <button class="btn" id="btnSave" title="Save project">Save</button>
+      <button class="btn primary" id="btnRun">▶ Run</button>
+      <button class="iconbtn only-mobile" id="btnRight" title="Results">▤</button>
+      <button class="iconbtn" id="btnAbout" title="About">?</button>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <aside id="left" class="panel">
+      <div class="panelhead">Process setup <button class="iconbtn only-mobile" id="btnLeftClose">✕</button></div>
+      <div class="panelbody">
+        <label class="field">
+          <span class="flabel">Process</span>
+          <select id="processSel"></select>
+        </label>
+        <p id="processDesc" class="hint"></p>
+        <div id="paramHost" class="params"></div>
+        <div class="runrow">
+          <button class="btn primary wide" id="btnRun2">▶ Run simulation</button>
+        </div>
+        <div id="warnHost" class="warns"></div>
+      </div>
+    </aside>
+
+    <section id="viewport">
+      <canvas id="gl"></canvas>
+      <div id="hud">
+        <div class="hudtitle" id="hudTitle">—</div>
+        <div class="hudsub" id="hudSub"></div>
+      </div>
+      <div id="legend" style="display:none"><span id="legendMax">—</span><div class="bar"></div><span id="legendMin">—</span><div id="legendName"></div></div>
+      <div id="viewTools">
+        <button data-view="iso" title="Isometric">ISO</button>
+        <button data-view="front" title="Front">FR</button>
+        <button data-view="top" title="Top">TOP</button>
+        <button data-view="right" title="Right">R</button>
+        <button data-view="fit" title="Fit">⤢</button>
+      </div>
+      <div id="playbar" style="display:none">
+        <button class="iconbtn" id="btnPlay" title="Play / pause">▶</button>
+        <input type="range" id="frameSlider" min="0" max="0" value="0" step="1">
+        <span id="frameInfo">—</span>
+        <label class="field compact">
+          <span class="flabel">Field</span>
+          <select id="fieldSel"></select>
+        </label>
+      </div>
+      <div id="busy" class="hidden"><div class="spinner"></div><span>Solving…</span></div>
+    </section>
+
+    <aside id="right" class="panel">
+      <div class="panelhead">Results <button class="iconbtn only-mobile" id="btnRightClose">✕</button></div>
+      <div class="tabs" id="tabs">
+        <button data-tab="summary" class="active">Summary</button>
+        <button data-tab="chart">Chart</button>
+        <button data-tab="fld">FLD</button>
+      </div>
+      <div class="panelbody" id="tabBody"></div>
+    </aside>
+
+  </main>
+
+  <footer id="statusbar"><span id="status">Ready. Choose a process, then press Run.</span></footer>
+</div>
+
+<div id="aboutModal" class="modal hidden">
+  <div class="modalbg"></div>
+  <div class="modalbox">
+    <h2>WebForge <small>v0.1.0</small></h2>
+    <p>Independent forming-process estimator for forging and sheet drawing. Runs entirely offline in your browser.</p>
+    <p><b>Method:</b> slab / upper-bound analyses with velocity-field particle tracking for strain, strain-rate and adiabatic temperature. It is <b>not</b> a general-purpose FEM solver and does not use any third-party solver code.</p>
+    <p class="warn">Results are engineering estimates. Verify die loads, stresses, temperatures and tooling against hand calculations and physical trials before production use.</p>
+    <p class="muted">Not affiliated with, sponsored by or endorsed by Hexagon, MSC, Autodesk or Simufact. Product and company names are trademarks of their respective owners.</p>
+    <div class="modalactions"><button class="btn primary" id="btnAboutClose">Close</button></div>
+  </div>
+</div>
+
+<input type="file" id="fileInput" accept=".json,.forge.json" hidden>
+<div id="toast" class="toast hidden"></div>
+
+<script src="vendor/three.min.js"></script>
+<script src="js/util.js"></script>
+<script src="js/materials.js"></script>
+<script src="js/solvers.js"></script>
+<script src="js/view3d.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
