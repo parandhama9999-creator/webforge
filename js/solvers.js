@@ -438,9 +438,25 @@ FS.processes = (function () {
     const tMin = Math.min.apply(null, Array.from(fThick)) * t0;
     const tMax = Math.max.apply(null, Array.from(fThick)) * t0;
     const drawLimit = mat.drawLimit || 2.0;
-    const nDraws = Math.ceil(Math.log(Math.max(beta, 1.0001)) / Math.log(drawLimit));
+    const nDraws = Math.max(1, Math.ceil(Math.log(Math.max(beta, 1.0001)) / Math.log(drawLimit)));
     const sigmaDraw = Fdraw / (Math.PI * D * t0); // MPa
     const util = Fmax / Math.max(1, +p.press);
+
+    // Multi-stage draw schedule: equal logarithmic strain per stage.
+    const stageTable = { title: 'Draw schedule', cols: ['Stage', 'Ø after (mm)', 'Draw ratio', 'Reduction (%)', 'Punch force (kN)'], rows: [] };
+    let dPrev = Dblank;
+    for (let i = 1; i <= nDraws; i++) {
+      const dNext = Dblank / Math.pow(Math.max(1.0001, beta), i / nDraws);
+      const ratio = dPrev / Math.max(1e-9, dNext);
+      const redPct = (1 - 1 / Math.max(1e-9, ratio)) * 100;
+      const sigStage = MAT.meanFlow(mat, Math.log(Math.max(1.01, ratio)) * 1.1, 1, T);
+      const Fs = Math.PI * dNext * t0 * (1.1 * sigStage * Math.log(ratio)) + 2 * md * bhfN;
+      stageTable.rows.push([`#${i}`, U.fmt(dNext, 1), U.fmt(ratio, 2), U.fmt(redPct, 0), U.fmt(Fs / 1000, 0)]);
+      dPrev = dNext;
+    }
+    if (nDraws > 1) {
+      stageTable.note = 'Anneal between stages where the accumulated strain exceeds the material ductility.';
+    }
 
     const warnings = [];
     if (beta > drawLimit) warnings.push({ level: 'bad', text: `Draw ratio β = ${U.fmt(beta, 2)} exceeds the indicative single-draw limit ${U.fmt(drawLimit, 2)} for ${mat.name}. About ${nDraws} draws are required.` });
@@ -472,7 +488,7 @@ FS.processes = (function () {
     };
 
     return {
-      kind: 'draw',
+      kind: 'draw', family: 'sheet',
       title: 'Deep drawing — cylindrical cup',
       profile: { r: rf, z: zf, fields: { thick: fThick, eth: fEth, e1: fE1, e2: fE2 }, s: Array.from(s) },
       fieldDefs: [
@@ -482,28 +498,511 @@ FS.processes = (function () {
       ],
       frames: null,
       summary, warnings, chart,
+      table: nDraws > 1 ? stageTable : null,
       fld: { curve: flcPts, points: fldPoints, flc0 },
       dieSpec: { type: 'draw', Rb, D, H, t0 },
       cameraHint: { maxR: Math.max(Rb, rm) * 1.15, maxZ: Math.max(zTop, 2 * t0) * 1.2 },
       meta: { process: 'Sheet drawing', machine: 'Press', unit: 'kN' },
+      chartNote: 'Empirical thickness distribution along the cup profile (bottom → rim).',
+      note: 'Blank and thickness figures are estimates from a geometric drawing model; verify with a try-out.',
     };
+  }
+
+  /* =====================================================================
+   *  Backward extrusion (hollow cup by impact extrusion)
+   * ===================================================================== */
+  const backwardParams = [
+    { group: 'Tooling', key: 'd0', label: 'Container bore', type: 'number', unit: 'mm', min: 6, max: 600, step: 1, def: 40 },
+    { key: 'dp', label: 'Punch diameter', type: 'number', unit: 'mm', min: 2, max: 580, step: 0.5, def: 20 },
+    { group: 'Billet', key: 'billet', label: 'Billet height', type: 'number', unit: 'mm', min: 5, max: 600, step: 1, def: 40 },
+    { key: 'penetration', label: 'Punch penetration', type: 'number', unit: '% of height', min: 10, max: 80, step: 1, def: 55 },
+    { key: 'temp', label: 'Billet temperature', type: 'number', unit: '°C', min: 0, max: 1300, step: 5, def: 20 },
+    { group: 'Process', key: 'friction', label: 'Friction factor m', type: 'number', unit: '0…1', min: 0, max: 1, step: 0.01, def: 0.10 },
+    { key: 'speed', label: 'Punch speed', type: 'number', unit: 'mm/s', min: 0.1, max: 1000, step: 1, def: 15 },
+    { group: 'Machine', key: 'press', label: 'Press capacity', type: 'number', unit: 'kN', min: 0, max: 200000, step: 50, def: 5000 },
+    { group: 'Mesh / output', key: 'nr', label: 'Radial nodes', type: 'number', unit: '', min: 5, max: 31, step: 2, def: 13 },
+    { key: 'nz', label: 'Axial nodes', type: 'number', unit: '', min: 5, max: 41, step: 2, def: 17 },
+    { key: 'frames', label: 'Frames', type: 'number', unit: '', min: 10, max: 120, step: 1, def: 44 },
+  ];
+
+  function runBackward(p, mat) {
+    let d0 = +p.d0, dp = +p.dp;
+    if (!(d0 > 0)) d0 = 40;
+    if (!(dp > 0) || dp >= d0) dp = d0 * 0.5;
+    const R0 = d0 / 2, Rp = dp / 2, H = Math.max(5, +p.billet);
+    const penFrac = U.clamp(+p.penetration, 10, 80) / 100;
+    const v = Math.max(0.01, +p.speed), m = U.clamp(+p.friction, 0, 1), T = +p.temp;
+    const nr = Math.max(5, Math.round(+p.nr)), nz = Math.max(5, Math.round(+p.nz));
+    const N = Math.max(10, Math.round(+p.frames));
+    const rho = mat.rho, cp = mat.cp, eta = 0.9;
+
+    const A0 = Math.PI * R0 * R0;
+    const Aann = Math.PI * (R0 * R0 - Rp * Rp);
+    const epsWall = Math.log(A0 / Math.max(1e-9, Aann));
+    const edot = 2 * v / Math.max(1, dp);
+    const sigMean = MAT.meanFlow(mat, epsWall, edot, T);
+    const epsRed = 0.8 * epsWall;
+    const frictionTerm = 2 * m * (penFrac * H) / Math.max(1, dp);
+    const pFull = sigMean * (epsWall + epsRed + frictionTerm);
+    const punchArea = Math.PI * Rp * Rp;
+    const sMax = penFrac * H;
+
+    const frames = [];
+    let energy = 0, maxLoad = 0, maxStrain = 0, maxTemp = T;
+
+    for (let k = 0; k <= N; k++) {
+      const f = k / N;
+      const s = sMax * f;
+      const b = Math.max(0.03 * H, H - s);
+      const Htot = Math.max(b + 1e-3, (R0 * R0 * H - b * Rp * Rp) / Math.max(1e-9, (R0 * R0 - Rp * Rp)));
+      const wallH = Math.max(0, Htot - b);
+      const ramp = U.smoothstep(0, 0.18, f);
+      const pAvg = pFull * (0.25 + 0.75 * ramp);
+      const F = pAvg * punchArea;
+      const stroke = s;
+      if (k > 0) {
+        const prev = frames[frames.length - 1];
+        energy += 0.5 * (prev.load + F / 1000) * 1000 * (stroke - prev.stroke) / 1000;
+      }
+      maxLoad = Math.max(maxLoad, F / 1000);
+
+      const epsNow = epsWall * f;
+      const dTemp = eta * sigMean * 1e6 * Math.max(0, epsNow) / (rho * cp);
+      maxTemp = Math.max(maxTemp, T + dTemp);
+
+      const rr = new Float32Array(nr * nz), zz = new Float32Array(nr * nz);
+      const st = new Float32Array(nr * nz), tp = new Float32Array(nr * nz);
+      for (let j = 0; j < nz; j++) {
+        const z = H * j / (nz - 1);
+        for (let i = 0; i < nr; i++) {
+          const r = R0 * i / (nr - 1);
+          const id = j * nr + i;
+          let rp, zp, eps;
+          if (z <= b) {
+            rp = r; zp = z; eps = epsNow * 0.2;
+          } else {
+            const tt = (z - b) / Math.max(1e-9, H - b);
+            zp = b + tt * wallH;
+            rp = Rp + (r / Math.max(1e-9, R0)) * (R0 - Rp);
+            eps = epsNow * (0.35 + 0.65 * tt);
+          }
+          rr[id] = rp; zz[id] = zp; st[id] = eps;
+          tp[id] = T + dTemp * (eps / Math.max(1e-9, epsWall));
+          if (eps > maxStrain) maxStrain = eps;
+        }
+      }
+
+      frames.push({
+        stroke, load: F / 1000, pressure: pAvg, b, Htot, wallH, eps: epsNow,
+        temp0: T, dtemp: dTemp, epsWall,
+        r: rr, z: zz, fields: { strain: st, temp: tp },
+      });
+    }
+
+    const last = frames[frames.length - 1];
+    const wallThk = R0 - Rp;
+    const warnings = [];
+    if (maxLoad > p.press) warnings.push({ level: 'bad', text: `Peak punch load ${U.fmt(maxLoad, 0)} kN exceeds press capacity ${U.fmt(p.press, 0)} kN.` });
+    if (wallThk < 0.12 * d0) warnings.push({ level: 'warn', text: `Wall thickness ${U.fmt(wallThk, 1)} mm is thin for a Ø${U.fmt(d0, 0)} container; buckling or punch deflection is likely.` });
+    if (epsWall > 2.0) warnings.push({ level: 'warn', text: `Extrusion strain ${U.fmt(epsWall, 2)} is very high. Use a larger punch or multiple stages.` });
+    if (T > mat.Tmax) warnings.push({ level: 'warn', text: `Temperature ${T} °C is above the indicative range for ${mat.name} (${mat.Tmax} °C).` });
+    if (maxTemp - T > 150) warnings.push({ level: 'warn', text: `Adiabatic heating estimate reaches ${U.fmt(maxTemp, 0)} °C. Real temperature will be lower (no die chilling).` });
+    if (!warnings.length) warnings.push({ level: 'ok', text: 'Punch load and wall thickness are within the indicative limits used by this model.' });
+
+    const summary = [
+      { k: 'Container bore', v: `Ø${U.fmt(d0, 1)} mm` },
+      { k: 'Punch diameter', v: `Ø${U.fmt(dp, 1)} mm` },
+      { k: 'Cup wall thickness', v: `${U.fmt(wallThk, 1)} mm` },
+      { k: 'Billet', v: `Ø${U.fmt(d0, 1)} × ${U.fmt(H, 1)} mm` },
+      { k: 'Punch penetration', v: `${U.fmt(sMax, 1)} mm (${U.fmt(penFrac * 100, 0)} %)` },
+      { k: 'Final cup height', v: `${U.fmt(last.Htot, 1)} mm` },
+      { k: 'Base thickness', v: `${U.fmt(last.b, 1)} mm` },
+      { k: 'Extrusion strain', v: U.fmt(epsWall, 2) },
+      { k: 'Mean punch pressure', v: `${U.fmt(last.pressure, 0)} MPa` },
+      { k: 'Peak punch load', v: `${U.fmt(maxLoad, 0)} kN`, cls: maxLoad > p.press ? 'bad' : 'good' },
+      { k: 'Forming energy', v: `${U.fmt(energy / 1000, 1)} kJ` },
+      { k: 'Max effective strain', v: U.fmt(maxStrain, 2) },
+      { k: 'Max temperature', v: `${U.fmt(maxTemp, 0)} °C` },
+      { k: 'Material', v: mat.name },
+    ];
+
+    // profile length expected by the viewer (see frameProfile)
+    const nB = 6, nW = 8;
+    const profileLen = 3 * nB + 4 + 2 * nW;
+
+    return {
+      kind: 'backward', family: 'bulk',
+      title: 'Backward extrusion',
+      nr, nz, profileLen,
+      frames, fieldDefs: [
+        { key: 'strain', label: 'Effective strain', unit: '', digits: 2 },
+        { key: 'temp', label: 'Temperature', unit: '°C', digits: 0 },
+      ],
+      summary, warnings,
+      chart: {
+        title: 'Punch load vs stroke', xLabel: 'Stroke (mm)', yLabel: 'Punch load (kN)',
+        x: frames.map((f) => f.stroke), y: frames.map((f) => f.load), y2: frames.map((f) => f.pressure), y2Label: 'Punch pressure (MPa)',
+      },
+      dieSpec: { type: 'backward', R0, Rp, H, pen: sMax },
+      cameraHint: { maxR: R0 * 1.25, maxZ: Math.max(H, last.Htot) * 1.12, minZ: -H * 0.06 },
+      meta: { process: 'Backward extrusion', machine: 'Press', unit: 'kN' },
+      chartNote: 'Orange = punch load; dashed blue = mean punch pressure.',
+    };
+  }
+
+  /* =====================================================================
+   *  Closed-die forging (impression die with flash)
+   * ===================================================================== */
+  const closedieParams = [
+    { group: 'Billet', key: 'd0', label: 'Billet diameter', type: 'number', unit: 'mm', min: 4, max: 600, step: 1, def: 44 },
+    { key: 'h0', label: 'Billet height', type: 'number', unit: 'mm', min: 4, max: 800, step: 1, def: 60 },
+    { group: 'Die cavity', key: 'dd', label: 'Cavity diameter (parting line)', type: 'number', unit: 'mm', min: 6, max: 800, step: 1, def: 70 },
+    { key: 'hf', label: 'Cavity height (final)', type: 'number', unit: 'mm', min: 2, max: 600, step: 0.5, def: 22 },
+    { key: 'land', label: 'Flash land width', type: 'number', unit: 'mm', min: 0.5, max: 80, step: 0.5, def: 8 },
+    { key: 'flash', label: 'Flash thickness', type: 'number', unit: 'mm', min: 0.3, max: 20, step: 0.1, def: 1.4 },
+    { group: 'Process', key: 'temp', label: 'Billet temperature', type: 'number', unit: '°C', min: 0, max: 1300, step: 5, def: 20 },
+    { key: 'friction', label: 'Friction factor m', type: 'number', unit: '0…1', min: 0, max: 1, step: 0.01, def: 0.25 },
+    { key: 'speed', label: 'Ram speed', type: 'number', unit: 'mm/s', min: 0.1, max: 1000, step: 1, def: 10 },
+    { group: 'Machine', key: 'press', label: 'Press capacity', type: 'number', unit: 'kN', min: 0, max: 200000, step: 50, def: 8000 },
+    { group: 'Mesh / output', key: 'nr', label: 'Radial nodes', type: 'number', unit: '', min: 5, max: 31, step: 2, def: 15 },
+    { key: 'nz', label: 'Axial nodes', type: 'number', unit: '', min: 5, max: 41, step: 2, def: 21 },
+    { key: 'frames', label: 'Frames', type: 'number', unit: '', min: 10, max: 120, step: 1, def: 48 },
+  ];
+
+  function runClosedie(p, mat) {
+    let d0 = +p.d0, h0 = +p.h0;
+    if (!(d0 > 0)) d0 = 44;
+    if (!(h0 > 0)) h0 = 60;
+    const R0 = d0 / 2;
+    let Rd = +p.dd / 2;
+    if (!(Rd > 0)) Rd = R0 * 1.5;
+    const Hf = Math.max(1, +p.hf);
+    const bLand = Math.max(0.5, +p.land), tf = Math.max(0.3, +p.flash);
+    const v = Math.max(0.01, +p.speed), m = U.clamp(+p.friction, 0, 1), T = +p.temp;
+    const nr = Math.max(5, Math.round(+p.nr)), nz = Math.max(5, Math.round(+p.nz));
+    const N = Math.max(10, Math.round(+p.frames));
+    const rho = mat.rho, cp = mat.cp, eta = 0.9;
+
+    const V0 = Math.PI * R0 * R0 * h0;
+    const Rf = Math.sqrt(V0 / (Math.PI * Hf));
+    const epsF = Math.log(Math.max(1.0001, h0 / Hf));
+    const edot = 2 * v / Math.max(1, h0);
+    const fill = U.clamp((Rf * Rf) / (Rd * Rd), 0, 1);
+    const flashVol = Math.max(0, V0 - Math.PI * Rd * Rd * Hf);
+
+    const frames = [];
+    let energy = 0, maxLoad = 0, maxTemp = T;
+
+    for (let k = 0; k <= N; k++) {
+      const f = k / N;
+      const h = h0 * Math.pow(Math.max(1e-6, Hf / h0), f);
+      const Rv = Math.min(Math.sqrt(V0 / (Math.PI * Math.max(1e-6, h))), Rd * 1.02);
+      const sig = MAT.meanFlow(mat, epsF * f, edot, T);
+      const pC = sig * (1 + 2 * m * Rv / (3 * SQ3 * Math.max(1, h)));
+      const fillFrac = U.clamp(Rv / Math.max(1e-9, Rd), 0, 1);
+      const flashFactor = U.smoothstep(0.82, 1.0, fillFrac);
+      const pFlash = sig * (1 + 0.5 * bLand / tf);
+      const Aflash = 2 * Math.PI * Rd * bLand;
+      const ramp = U.smoothstep(0, 0.14, f);
+      const F = (pC * Math.PI * Rd * Rd + pFlash * Aflash * flashFactor) * (0.35 + 0.65 * ramp);
+      const stroke = h0 - h;
+      if (k > 0) {
+        const prev = frames[frames.length - 1];
+        energy += 0.5 * (prev.load + F / 1000) * 1000 * (stroke - prev.stroke) / 1000;
+      }
+      maxLoad = Math.max(maxLoad, F / 1000);
+
+      const epsNow = epsF * f;
+      const dTemp = eta * sig * 1e6 * Math.max(0, epsNow) / (rho * cp);
+      maxTemp = Math.max(maxTemp, T + dTemp);
+
+      const rr = new Float32Array(nr * nz), zz = new Float32Array(nr * nz);
+      const st = new Float32Array(nr * nz), tp = new Float32Array(nr * nz);
+      const scaleR = Rv / Math.max(1e-9, R0);
+      const scaleZ = h / Math.max(1e-9, h0);
+      for (let j = 0; j < nz; j++) {
+        const z = h0 * j / (nz - 1);
+        for (let i = 0; i < nr; i++) {
+          const r = R0 * i / (nr - 1);
+          const id = j * nr + i;
+          rr[id] = r * scaleR; zz[id] = z * scaleZ;
+          st[id] = epsNow * (0.85 + 0.3 * (r / Math.max(1e-9, R0)));
+          tp[id] = T + dTemp * (0.85 + 0.3 * (r / Math.max(1e-9, R0)));
+        }
+      }
+
+      frames.push({ stroke, load: F / 1000, pressure: pC, r: rr, z: zz, fields: { strain: st, temp: tp } });
+    }
+
+    const last = frames[frames.length - 1];
+    const warnings = [];
+    if (fill < 0.985) warnings.push({ level: 'bad', text: `Die fill is only ${U.fmt(fill * 100, 0)} %. Add billet volume or reduce the cavity height — the die will not fill completely.` });
+    if (flashVol > 0.22 * V0) warnings.push({ level: 'warn', text: `Estimated flash volume is ${U.fmt(flashVol / 1000, 1)} cm³ (${U.fmt(100 * flashVol / V0, 0)} % of the billet). Reduce billet volume to save material.` });
+    if (maxLoad > p.press) warnings.push({ level: 'bad', text: `Peak forging load ${U.fmt(maxLoad, 0)} kN exceeds press capacity ${U.fmt(p.press, 0)} kN.` });
+    if (T > mat.Tmax) warnings.push({ level: 'warn', text: `Temperature ${T} °C is above the indicative range for ${mat.name} (${mat.Tmax} °C).` });
+    if (!warnings.length) warnings.push({ level: 'ok', text: 'Die fill, flash and peak load look reasonable for a single blow.' });
+
+    const summary = [
+      { k: 'Billet', v: `Ø${U.fmt(d0, 1)} × ${U.fmt(h0, 1)} mm` },
+      { k: 'Billet volume', v: `${U.fmt(V0 / 1000, 1)} cm³` },
+      { k: 'Cavity diameter', v: `Ø${U.fmt(2 * Rd, 1)} mm` },
+      { k: 'Cavity height', v: `${U.fmt(Hf, 1)} mm` },
+      { k: 'Die fill', v: `${U.fmt(fill * 100, 0)} %`, cls: fill < 0.985 ? 'bad' : 'good' },
+      { k: 'Flash land / thickness', v: `${U.fmt(bLand, 1)} / ${U.fmt(tf, 1)} mm` },
+      { k: 'Flash volume', v: `${U.fmt(flashVol / 1000, 1)} cm³` },
+      { k: 'True strain', v: U.fmt(epsF, 2) },
+      { k: 'Mean die pressure', v: `${U.fmt(last.pressure, 0)} MPa` },
+      { k: 'Peak forging load', v: `${U.fmt(maxLoad, 0)} kN`, cls: maxLoad > p.press ? 'bad' : 'good' },
+      { k: 'Forming energy', v: `${U.fmt(energy / 1000, 1)} kJ` },
+      { k: 'Max temperature', v: `${U.fmt(maxTemp, 0)} °C` },
+      { k: 'Material', v: mat.name },
+    ];
+
+    return {
+      kind: 'closedie', family: 'bulk',
+      title: 'Closed-die forging',
+      nr, nz,
+      frames, fieldDefs: [
+        { key: 'strain', label: 'Effective strain', unit: '', digits: 2 },
+        { key: 'temp', label: 'Temperature', unit: '°C', digits: 0 },
+      ],
+      summary, warnings,
+      chart: {
+        title: 'Forging load vs stroke', xLabel: 'Stroke (mm)', yLabel: 'Ram load (kN)',
+        x: frames.map((f) => f.stroke), y: frames.map((f) => f.load), y2: frames.map((f) => f.pressure), y2Label: 'Die pressure (MPa)',
+      },
+      dieSpec: { type: 'closedie', R: Rd, R0, H: Hf },
+      cameraHint: { maxR: Math.max(Rd, Rf) * 1.25, maxZ: h0 * 1.05, minZ: 0 },
+      meta: { process: 'Closed-die forging', machine: 'Press', unit: 'kN' },
+      chartNote: 'Orange = ram load; dashed blue = mean die pressure.',
+    };
+  }
+
+  /* =====================================================================
+   *  Sheet: V-bending / air bending with springback
+   * ===================================================================== */
+  const bendParams = [
+    { group: 'Sheet', key: 't0', label: 'Sheet thickness', type: 'number', unit: 'mm', min: 0.2, max: 8, step: 0.05, def: 2 },
+    { key: 'width', label: 'Bend length (width)', type: 'number', unit: 'mm', min: 5, max: 3000, step: 5, def: 120 },
+    { key: 'angle', label: 'Bend angle', type: 'number', unit: '°', min: 1, max: 170, step: 1, def: 90 },
+    { key: 'ri', label: 'Inside bend radius', type: 'number', unit: 'mm', min: 0.1, max: 300, step: 0.1, def: 3 },
+    { group: 'Tooling', key: 'V', label: 'Die opening V', type: 'number', unit: 'mm', min: 2, max: 500, step: 1, def: 16 },
+    { group: 'Process', key: 'temp', label: 'Temperature', type: 'number', unit: '°C', min: 0, max: 1100, step: 5, def: 20 },
+    { group: 'Machine', key: 'press', label: 'Press capacity', type: 'number', unit: 'kN', min: 0, max: 200000, step: 10, def: 1000 },
+  ];
+
+  function runBend(p, mat) {
+    const t0 = Math.max(0.1, +p.t0), w = Math.max(1, +p.width);
+    const thDeg = U.clamp(+p.angle, 1, 170), th = U.deg(thDeg);
+    const ri = Math.max(0.05, +p.ri), V = Math.max(1, +p.V);
+    const T = +p.temp;
+    const Rc = ri + t0 / 2;
+    const epsBend = Math.log((ri + t0) / Math.max(1e-9, ri + t0 / 2));
+    const sigY = MAT.flow(mat, 0.002, 1, T);
+    const sigB = MAT.flow(mat, Math.max(0.02, epsBend), 1, T);
+    const F = 1.42 * sigB * w * t0 * t0 / V; // N
+    const Fmax = F / 1000;
+
+    const spring = thDeg * (sigY / (Math.max(1, mat.E) * 1000)) * (2 * ri / t0 + 1);
+    const overbend = thDeg + spring;
+    const BA = th * Rc;
+    const BD = 2 * (ri + t0) * Math.tan(th / 2) - BA;
+    const rMin = t0 * (0.4 + 0.6 / Math.max(0.2, mat.ductility));
+
+    // springback vs R/t curve
+    const cx = [], cy = [];
+    for (let r = 0.5; r <= 12.01; r += 0.5) {
+      cx.push(r);
+      cy.push(thDeg * (sigY / (Math.max(1, mat.E) * 1000)) * (2 * r + 1));
+    }
+
+    // bent-strip cross-section (centreline) for the 3D view
+    const Lf = Math.max(4 * t0, 2 * V);
+    const pts = [], vals = [];
+    const push = (x, y, v) => { pts.push([x, y]); vals.push(v); };
+    push(-Lf, 0, 0);
+    push(0, 0, 0);
+    const nArc = 24;
+    for (let i = 1; i <= nArc; i++) {
+      const a = th * i / nArc;
+      const v = epsBend * Math.exp(-Math.pow((a - th / 2) / Math.max(1e-6, th / 3), 2));
+      push(Rc * Math.sin(a), Rc * (1 - Math.cos(a)), v);
+    }
+    const endX = Rc * Math.sin(th), endY = Rc * (1 - Math.cos(th));
+    push(endX + Lf * Math.cos(th), endY + Lf * Math.sin(th), 0);
+
+    const warnings = [];
+    if (ri < rMin) warnings.push({ level: 'bad', text: `Inside radius ${U.fmt(ri, 2)} mm is below the indicative minimum ${U.fmt(rMin, 2)} mm for ${mat.name}. Risk of outer-fibre cracking.` });
+    if (V < 2 * t0) warnings.push({ level: 'warn', text: `Die opening V = ${U.fmt(V, 1)} mm is less than 2 × thickness. Air bending needs a wider V.` });
+    if (Fmax > p.press) warnings.push({ level: 'bad', text: `Bending force ${U.fmt(Fmax, 0)} kN exceeds press capacity ${U.fmt(p.press, 0)} kN.` });
+    if (thDeg > 135) warnings.push({ level: 'warn', text: 'Bend angles above 135° are usually made with a wipe/rotary die, not simple air bending.' });
+    if (T > mat.Tmax) warnings.push({ level: 'warn', text: `Temperature ${T} °C is above the indicative range for ${mat.name}.` });
+    if (!warnings.length) warnings.push({ level: 'ok', text: 'Bend radius, die opening and bending force look feasible.' });
+
+    const summary = [
+      { k: 'Sheet', v: `${U.fmt(t0, 2)} × ${U.fmt(w, 0)} mm` },
+      { k: 'Bend angle', v: `${U.fmt(thDeg, 0)}°` },
+      { k: 'Inside radius', v: `${U.fmt(ri, 2)} mm` },
+      { k: 'Minimum radius', v: `${U.fmt(rMin, 2)} mm`, cls: ri < rMin ? 'bad' : 'good' },
+      { k: 'Outer-fibre strain', v: U.fmt(epsBend, 3) },
+      { k: 'Bend allowance', v: `${U.fmt(BA, 2)} mm` },
+      { k: 'Bend deduction', v: `${U.fmt(BD, 2)} mm` },
+      { k: 'Die opening V', v: `${U.fmt(V, 1)} mm` },
+      { k: 'Bending force', v: `${U.fmt(Fmax, 0)} kN`, cls: Fmax > p.press ? 'bad' : 'good' },
+      { k: 'Springback', v: `${U.fmt(spring, 2)}°` },
+      { k: 'Overbend to target', v: `${U.fmt(overbend, 1)}°` },
+      { k: 'Material', v: mat.name },
+    ];
+
+    return {
+      kind: 'bend', family: 'sheet',
+      title: 'Sheet bending (air bend)',
+      fieldDefs: [{ key: 'strain', label: 'Outer-fibre strain', unit: '', digits: 3 }],
+      frames: null,
+      diagram: { pts, thick: t0, width: w, fields: { strain: Float32Array.from(vals) } },
+      summary, warnings,
+      chart: { title: 'Springback vs R/t', xLabel: 'R / t', yLabel: 'Springback (°)', x: cx, y: cy, y2: null },
+      dieSpec: { type: 'none' },
+      meta: { process: 'Sheet bending', machine: 'Press brake', unit: 'kN' },
+      chartNote: 'Springback grows with the radius-to-thickness ratio; overbend by this amount to hit the target angle.',
+    };
+  }
+
+  /* =====================================================================
+   *  Sheet: blanking / piercing
+   * ===================================================================== */
+  const blankParams = [
+    { group: 'Part', key: 'shape', label: 'Blank shape', type: 'select', options: ['circle', 'rectangle'], def: 'circle' },
+    { key: 'dia', label: 'Diameter', type: 'number', unit: 'mm', min: 2, max: 3000, step: 1, def: 100 },
+    { key: 'w', label: 'Rectangle width', type: 'number', unit: 'mm', min: 2, max: 3000, step: 1, def: 200 },
+    { key: 'h', label: 'Rectangle height', type: 'number', unit: 'mm', min: 2, max: 3000, step: 1, def: 120 },
+    { group: 'Sheet', key: 't0', label: 'Sheet thickness', type: 'number', unit: 'mm', min: 0.2, max: 12, step: 0.05, def: 2 },
+    { group: 'Process', key: 'clearance', label: 'Radial clearance', type: 'number', unit: '% of t', min: 0, max: 30, step: 0.5, def: 6 },
+    { key: 'temp', label: 'Temperature', type: 'number', unit: '°C', min: 0, max: 1100, step: 5, def: 20 },
+    { group: 'Machine', key: 'press', label: 'Press capacity', type: 'number', unit: 'kN', min: 0, max: 200000, step: 10, def: 2500 },
+  ];
+
+  function runBlank(p, mat) {
+    const shape = p.shape === 'rectangle' ? 'rectangle' : 'circle';
+    const t0 = Math.max(0.1, +p.t0), T = +p.temp;
+    const w = Math.max(2, +p.w), h = Math.max(2, +p.h), dia = Math.max(2, +p.dia);
+    let perim, area;
+    if (shape === 'circle') { perim = Math.PI * dia; area = Math.PI * dia * dia / 4; }
+    else { perim = 2 * (w + h); area = w * h; }
+    const Req = Math.sqrt(area / Math.PI);
+    const cpc = U.clamp(+p.clearance, 0, 30) / 100;
+    const c = cpc * t0;
+    const sig = MAT.flow(mat, 0.15, 1, T);
+    const tau = 0.8 * sig;
+    const F = perim * t0 * tau; // N
+    const Fmax = F / 1000;
+    const strip = 0.08 * F;
+    const energyJ = F * (0.35 * t0) / 1000;
+    const cRec = t0 * (0.04 + 0.00015 * sig);
+    const punchSize = shape === 'circle' ? dia - 2 * c : null;
+
+    // force–stroke curve: ramp to peak, then drop at breakthrough
+    const cx = [], cy = [];
+    for (let i = 0; i <= 24; i++) {
+      const u = i / 24;
+      const f = u < 0.6 ? Fmax * (u / 0.6) : Fmax * Math.max(0, 1 - (u - 0.6) / 0.4 * 0.95);
+      cx.push(u * 100); cy.push(f);
+    }
+
+    const warnings = [];
+    if (Math.abs(cpc * 100 - cRec / t0 * 100) > Math.max(3, 0.5 * cRec / t0 * 100)) {
+      warnings.push({ level: 'warn', text: `Clearance ${U.fmt(cpc * 100, 1)} % differs from the indicative ${U.fmt(100 * cRec / t0, 1)} % for ${mat.name}. Expect a rougher edge or higher tool wear.` });
+    }
+    if (Fmax > p.press) warnings.push({ level: 'bad', text: `Cutting force ${U.fmt(Fmax, 0)} kN exceeds press capacity ${U.fmt(p.press, 0)} kN.` });
+    if (t0 > 0.12 * Req) warnings.push({ level: 'warn', text: 'Thickness is large relative to the blank size; check punch buckling and die strength.' });
+    if (T > mat.Tmax) warnings.push({ level: 'warn', text: `Temperature ${T} °C is above the indicative range for ${mat.name}.` });
+    if (!warnings.length) warnings.push({ level: 'ok', text: 'Cutting force and clearance are within the indicative limits used by this model.' });
+
+    const summary = [
+      { k: 'Blank', v: shape === 'circle' ? `Ø${U.fmt(dia, 1)} mm` : `${U.fmt(w, 0)} × ${U.fmt(h, 0)} mm` },
+      { k: 'Blank area', v: `${U.fmt(area / 100, 1)} cm²` },
+      { k: 'Cut perimeter', v: `${U.fmt(perim, 0)} mm` },
+      { k: 'Sheet thickness', v: `${U.fmt(t0, 2)} mm` },
+      { k: 'Shear strength τ', v: `${U.fmt(tau, 0)} MPa` },
+      { k: 'Cutting force', v: `${U.fmt(Fmax, 0)} kN`, cls: Fmax > p.press ? 'bad' : 'good' },
+      { k: 'Stripping force', v: `${U.fmt(strip / 1000, 1)} kN` },
+      { k: 'Cutting energy', v: `${U.fmt(energyJ, 0)} J` },
+      { k: 'Radial clearance', v: `${U.fmt(c, 2)} mm (${U.fmt(cpc * 100, 1)} %)` },
+      { k: 'Recommended clearance', v: `${U.fmt(cRec, 2)} mm` },
+      { k: 'Die opening', v: shape === 'circle' ? `Ø${U.fmt(dia, 2)} mm` : `${U.fmt(w + 2 * c, 2)} × ${U.fmt(h + 2 * c, 2)} mm` },
+      { k: 'Punch size', v: punchSize != null ? `Ø${U.fmt(punchSize, 2)} mm` : `${U.fmt(w - 2 * c, 2)} × ${U.fmt(h - 2 * c, 2)} mm` },
+      { k: 'Material', v: mat.name },
+    ];
+
+    let visual = null;
+    if (shape === 'circle') {
+      const nB = 10;
+      const rr = new Float32Array(2 * nB + 1), zz = new Float32Array(2 * nB + 1), vv = new Float32Array(2 * nB + 1);
+      let id = 0;
+      for (let i = 0; i <= nB; i++) { const r = Req * i / nB; rr[id] = r; zz[id] = 0; vv[id] = tau * (0.5 + 0.5 * Math.pow(i / nB, 3)); id++; }
+      for (let i = nB - 1; i >= 0; i--) { const r = Req * i / nB; rr[id] = r; zz[id] = t0; vv[id] = tau * (0.5 + 0.5 * Math.pow(i / nB, 3)); id++; }
+      visual = {
+        profile: { r: rr, z: zz, fields: { shear: vv }, closed: true },
+        cameraHint: { maxR: Req * 1.2, maxZ: t0 * 2.5, minZ: -t0 },
+        dieSpec: { type: 'blank', shape: 'circle', r: Req, holeR: 0 },
+      };
+    } else {
+      const pts = [], vv = [];
+      const nP = 12;
+      for (let i = 0; i <= nP; i++) { const x = w * i / nP; pts.push([x, 0]); vv.push(tau * (0.5 + 0.5 * Math.sin(Math.PI * i / nP))); }
+      visual = {
+        diagram: { pts, thick: t0, width: h, fields: { shear: Float32Array.from(vv) } },
+        dieSpec: { type: 'blank', shape: 'rect', w, h },
+      };
+    }
+
+    return Object.assign({
+      kind: 'blank', family: 'sheet',
+      title: 'Blanking / piercing',
+      fieldDefs: [{ key: 'shear', label: 'Shear stress', unit: 'MPa', digits: 0 }],
+      frames: null,
+      summary, warnings,
+      chart: { title: 'Cutting force vs stroke', xLabel: 'Stroke (% of thickness)', yLabel: 'Force (kN)', x: cx, y: cy, y2: null },
+      chartNote: 'Force rises to the shear peak and drops at breakthrough. Energy is the area under the curve.',
+      meta: { process: 'Blanking', machine: 'Press', unit: 'kN' },
+    }, visual);
   }
 
   return {
     upset: {
-      key: 'upset', label: 'Upsetting / compression', short: 'Upsetting',
+      key: 'upset', label: 'Upsetting / compression', short: 'Upsetting', family: 'bulk',
       desc: 'Open-die compression of a cylindrical billet. Gives die load, contact pressure, effective strain and adiabatic heating.',
       params: upsetParams, run: runUpset,
     },
     extrude: {
-      key: 'extrude', label: 'Forward extrusion (conical die)', short: 'Extrusion',
+      key: 'extrude', label: 'Forward extrusion (conical die)', short: 'Extrusion', family: 'bulk',
       desc: 'Rod extrusion through a conical die. Gives ram load, extrusion pressure, strain and temperature via particle tracking.',
       params: extrudeParams, run: runExtrude,
     },
+    backward: {
+      key: 'backward', label: 'Backward extrusion (hollow cup)', short: 'Backward extrusion', family: 'bulk',
+      desc: 'Impact extrusion of a cup: a punch displaces metal up the annular gap. Gives punch load, cup geometry and strain.',
+      params: backwardParams, run: runBackward,
+    },
+    closedie: {
+      key: 'closedie', label: 'Closed-die forging (impression die)', short: 'Closed-die forging', family: 'bulk',
+      desc: 'Billet pressed into an impression die with a flash land. Gives die fill, flash volume, forging load and die pressure.',
+      params: closedieParams, run: runClosedie,
+    },
     draw: {
-      key: 'draw', label: 'Deep drawing — cylindrical cup', short: 'Deep drawing',
-      desc: 'Sheet-metal cup drawing design. Gives blank size, draw ratio, punch force, thickness estimate and FLD check.',
+      key: 'draw', label: 'Deep drawing — cylindrical cup', short: 'Deep drawing', family: 'sheet',
+      desc: 'Sheet-metal cup drawing design. Gives blank size, draw ratio, multi-stage schedule, punch force, thickness estimate and FLD check.',
       params: drawParams, run: runDraw,
+    },
+    bend: {
+      key: 'bend', label: 'Sheet bending (air bend)', short: 'Bending', family: 'sheet',
+      desc: 'V-die air bending. Gives bend allowance, minimum radius, outer-fibre strain, bending force and springback.',
+      params: bendParams, run: runBend,
+    },
+    blank: {
+      key: 'blank', label: 'Blanking / piercing', short: 'Blanking', family: 'sheet',
+      desc: 'Shear cutting of a blank from sheet. Gives cutting force, stripping force, clearance and punch/die sizes.',
+      params: blankParams, run: runBlank,
     },
   };
 })();

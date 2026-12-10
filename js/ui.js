@@ -22,16 +22,31 @@ FS.ui = (function () {
   function buildProcessSelect() {
     const sel = $('processSel');
     sel.innerHTML = '';
-    Object.keys(FS.processes).forEach((k) => {
-      const o = document.createElement('option');
-      o.value = k; o.textContent = FS.processes[k].label;
-      sel.appendChild(o);
+    const groups = { bulk: 'Bulk forming (forging)', sheet: 'Sheet forming' };
+    Object.keys(groups).forEach((fam) => {
+      const keys = Object.keys(FS.processes).filter((k) => (FS.processes[k].family || 'bulk') === fam);
+      if (!keys.length) return;
+      const og = document.createElement('optgroup');
+      og.label = groups[fam];
+      keys.forEach((k) => {
+        const o = document.createElement('option');
+        o.value = k; o.textContent = FS.processes[k].label;
+        og.appendChild(o);
+      });
+      sel.appendChild(og);
     });
     sel.addEventListener('change', () => { loadProcess(sel.value); if (opts.onProcessChange) opts.onProcessChange(sel.value); });
   }
 
   function materialOptions(selected) {
-    return FS.materials.list.map((m) => `<option value="${m.key}" ${m.key === selected ? 'selected' : ''}>${m.name}</option>`).join('');
+    const groups = {};
+    FS.materials.list.forEach((m) => {
+      const g = m.group || 'Materials';
+      (groups[g] = groups[g] || []).push(m);
+    });
+    return Object.keys(groups).map((g) =>
+      `<optgroup label="${g}">` + groups[g].map((m) => `<option value="${m.key}" ${m.key === selected ? 'selected' : ''}>${m.name}</option>`).join('') + '</optgroup>'
+    ).join('');
   }
 
   function fieldHTML(p, val) {
@@ -55,6 +70,7 @@ FS.ui = (function () {
       ${f('T0', 'Default temperature', '°C', 1, -50, 1400)}
       ${f('rho', 'Density ρ', 'kg/m³', 1, 100, 25000)}
       ${f('cp', 'Specific heat cp', 'J/kg·K', 1, 100, 5000)}
+      ${f('E', 'Young\'s modulus E', 'GPa', 1, 1, 600)}
       ${f('r', 'Lankford r', '', 0.01, 0, 3)}
       ${f('drawLimit', 'Draw limit β', '', 0.01, 1, 3)}
       ${f('ductility', 'Ductility (strain)', '', 0.05, 0.05, 20)}
@@ -108,7 +124,7 @@ FS.ui = (function () {
 
   function readCustomMaterial(base) {
     const m = Object.assign({}, base);
-    ['K', 'n', 'm', 'eps0', 'Tref', 'beta', 'T0', 'rho', 'cp', 'r', 'drawLimit', 'ductility'].forEach((k) => {
+    ['K', 'n', 'm', 'eps0', 'Tref', 'beta', 'T0', 'rho', 'cp', 'E', 'r', 'drawLimit', 'ductility'].forEach((k) => {
       const el = $('m_' + k);
       if (el) m[k] = parseFloat(el.value);
     });
@@ -161,13 +177,24 @@ FS.ui = (function () {
     return list.map((w) => `<div class="warnitem ${w.level === 'bad' ? 'bad' : w.level === 'ok' ? 'ok' : ''}">${w.text}</div>`).join('');
   }
 
+  function tableHTML(t) {
+    if (!t || !t.rows || !t.rows.length) return '';
+    const head = t.cols.map((c) => `<th>${c}</th>`).join('');
+    const body = t.rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('');
+    return `<div class="sectiontitle">${t.title || 'Table'}</div>
+      <div class="tablewrap"><table class="restable"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>
+      ${t.note ? `<p class="mini">${t.note}</p>` : ''}`;
+  }
+
   function summaryHTML(res) {
     const rows = res.summary.map((r) => `<div class="k">${r.k}</div><div class="v ${r.cls || ''}">${r.v}</div>`).join('');
+    const note = res.note || (res.family === 'sheet'
+      ? 'Blank and thickness figures are estimates from a geometric model; verify with a try-out.'
+      : 'Loads come from slab/upper-bound pressure with particle-tracked strain. Treat results as engineering estimates.');
     return `<div class="sectiontitle">${res.title}</div>
       <div class="sumgrid">${rows}</div>
-      <p class="note">${res.kind === 'draw'
-        ? 'Blank and thickness figures are estimates from a geometric drawing model; verify with a try-out.'
-        : 'Loads come from slab/upper-bound pressure with particle-tracked strain. Treat results as engineering estimates.'}</p>
+      <p class="note">${note}</p>
+      ${tableHTML(res.table)}
       <div class="sectiontitle">Export</div>
       <div class="exportrow">
         <button class="btn" id="btnCsv">CSV</button>
@@ -210,11 +237,7 @@ FS.ui = (function () {
     $('frameInfo').style.display = isStatic ? 'none' : '';
     $('playbar').style.display = '';
 
-    if (res.kind === 'draw') {
-      $('chartNote').textContent = 'Empirical thickness distribution along the cup profile (bottom → rim).';
-    } else {
-      $('chartNote').textContent = 'Orange = ram load; dashed blue = contact/extrusion pressure.';
-    }
+    $('chartNote').textContent = res.chartNote || 'Orange = load; dashed blue = pressure.';
 
     switchTab('summary');
     updateFrame(0);

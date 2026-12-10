@@ -69,7 +69,7 @@ FS.app = (function () {
         FS.ui.showResult(res);
         FS.ui.setStatus(`Solved in ${U.fmt(ms, 0)} ms · ${res.frames ? res.frames.length + ' frames' : 'static result'} · field: ${res.fieldDefs[0].label}`);
         $('hudTitle').textContent = res.title;
-        $('hudSub').textContent = p.material.name + ' · ' + (res.kind === 'draw' ? 'sheet' : 'bulk') + ' forming';
+        $('hudSub').textContent = p.material.name + ' · ' + (res.family === 'sheet' ? 'sheet' : 'bulk') + ' forming';
         FS.ui.toast('Simulation complete');
         if (res.frames && res.frames.length) { showFrame(0); startPlay(); }
       } catch (err) {
@@ -141,19 +141,36 @@ FS.app = (function () {
   }
 
   function exportCSV(res) {
-    let text = '';
     const name = slug(FS.ui.getProjectName());
+    let text = '';
     if (res.frames && res.chart) {
       text = 'stroke_mm,load_kN,pressure_MPa\n';
       res.frames.forEach((f) => { text += `${f.stroke.toFixed(4)},${f.load.toFixed(4)},${f.pressure.toFixed(4)}\n`; });
       U.download(name + '-load-stroke.csv', text, 'text/csv');
     } else if (res.profile) {
       const pr = res.profile;
-      text = 'arc_length_mm,r_mm,z_mm,thickness_ratio,hoop_strain,major_strain\n';
+      const keys = Object.keys(pr.fields);
+      let head = 'r_mm,z_mm' + (pr.s ? ',arc_length_mm' : '') + keys.map((k) => ',' + k).join('');
       for (let i = 0; i < pr.r.length; i++) {
-        text += `${pr.s[i].toFixed(4)},${pr.r[i].toFixed(4)},${pr.z[i].toFixed(4)},${pr.fields.thick[i].toFixed(5)},${pr.fields.eth[i].toFixed(5)},${pr.fields.e1[i].toFixed(5)}\n`;
+        let row = `${pr.r[i].toFixed(4)},${pr.z[i].toFixed(4)}`;
+        if (pr.s) row += `,${pr.s[i].toFixed(4)}`;
+        keys.forEach((k) => { row += `,${(pr.fields[k][i] || 0).toFixed(6)}`; });
+        text += row + '\n';
       }
-      U.download(name + '-cup-profile.csv', text, 'text/csv');
+      U.download(name + '-profile.csv', head + '\n' + text, 'text/csv');
+    } else if (res.diagram) {
+      const dg = res.diagram;
+      const keys = Object.keys(dg.fields);
+      let head = 'x_mm,y_mm' + keys.map((k) => ',' + k).join('');
+      for (let i = 0; i < dg.pts.length; i++) {
+        let row = `${dg.pts[i][0].toFixed(4)},${dg.pts[i][1].toFixed(4)}`;
+        keys.forEach((k) => { row += `,${(dg.fields[k][i] || 0).toFixed(6)}`; });
+        text += row + '\n';
+      }
+      U.download(name + '-outline.csv', head + '\n' + text, 'text/csv');
+    } else if (res.summary) {
+      text = 'quantity,value\n' + res.summary.map((r) => `"${r.k}","${String(r.v).replace(/"/g, '')}"`).join('\n');
+      U.download(name + '-summary.csv', text, 'text/csv');
     }
     FS.ui.toast('CSV exported');
   }
@@ -172,5 +189,13 @@ FS.app = (function () {
   }
 
   window.addEventListener('DOMContentLoaded', boot);
+
+  // Installable offline PWA (skipped on file:// where service workers are unavailable).
+  if (typeof navigator !== 'undefined' && typeof location !== 'undefined' && 'serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
+
   return { run };
 })();
