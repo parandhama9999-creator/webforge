@@ -4,7 +4,7 @@ Independent metal-forming process estimator, packaged as a **native desktop
 application** (Rust + Tauri 2). Standalone: it does not load or depend on WebCAD
 and includes no third-party solver code — only three.js (MIT) for rendering.
 
-Version: **0.3.0** — 32 bulk-forming, sheet-forming, assembly/joining and tooling analysis modules in a light desktop CAE workspace (menu bar, ribbon, process tree with context menu & drag-drop, object catalog, stage control chain, Hill48 4-mode / Barlat91 anisotropy, STL/OBJ CAD import, DoE sweeps, UNV & HTML report export).
+Version: **0.3.1** — 32 bulk-forming, sheet-forming, assembly/joining and tooling analysis modules in a light desktop CAE workspace (menu bar, ribbon, process tree with context menu & drag-drop, object catalog, stage control chain, Hill48 4-mode / Barlat91 anisotropy, STL/OBJ CAD import, DoE sweeps, UNV & HTML report export).
 
 ## Desktop app
 
@@ -15,19 +15,19 @@ dropped straight onto the window to open it.
 ### Install a prebuilt build
 
 Download the installer for your platform from the
-[**v0.3.0 release**](https://github.com/parandhama9999-creator/webforge/releases/tag/v0.3.0)
+[**v0.3.1 release**](https://github.com/parandhama9999-creator/webforge/releases/tag/v0.3.1)
 (or the per-platform **Actions** artifacts):
 
 | Platform | File |
 | --- | --- |
-| Windows | `WebForge_0.3.0_x64-setup.exe` (NSIS) |
-| macOS (Apple Silicon) | `WebForge_0.3.0_aarch64.dmg` |
-| Linux | `WebForge_0.3.0_amd64.deb`, `WebForge_0.3.0_amd64.AppImage` |
+| Windows | `WebForge_0.3.1_x64-setup.exe` (NSIS) |
+| macOS (Apple Silicon) | `WebForge_0.3.1_aarch64.dmg` |
+| Linux | `WebForge_0.3.1_amd64.deb`, `WebForge_0.3.1_amd64.AppImage` |
 
 The builds are not code-signed. On Windows, SmartScreen may ask for
 **More info → Run anyway**. On macOS, right-click the app → **Open** the first
 time (or `xattr -dr com.apple.quarantine /Applications/WebForge.app`). On Linux,
-`chmod +x WebForge_0.3.0_amd64.AppImage` before running it.
+`chmod +x WebForge_0.3.1_amd64.AppImage` before running it.
 
 ### Build from source
 

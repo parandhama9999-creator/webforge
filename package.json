@@ -1,7 +1,7 @@
 {
   "name": "webforge-desktop",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "WebForge desktop metal-forming application (Rust + Tauri 2)",
   "license": "MIT",
   "scripts": {
