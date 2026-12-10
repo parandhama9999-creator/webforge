@@ -25,29 +25,69 @@ FS.util = (function () {
     return fmt(x, digits) + ' ' + unit;
   }
 
-  // Perceptually ordered map: dark blue → cyan → green → yellow → red
-  const STOPS = [
-    [0.00, [10, 18, 42]],
-    [0.15, [24, 62, 140]],
-    [0.35, [20, 150, 190]],
-    [0.55, [40, 190, 120]],
-    [0.72, [220, 210, 70]],
-    [0.87, [245, 130, 40]],
-    [1.00, [220, 40, 45]],
-  ];
-  function colormap(t) {
+  // Colormaps for contour plots
+  const MAPS = {
+    classic: [
+      [0.00, [10, 18, 42]],
+      [0.15, [24, 62, 140]],
+      [0.35, [20, 150, 190]],
+      [0.55, [40, 190, 120]],
+      [0.72, [220, 210, 70]],
+      [0.87, [245, 130, 40]],
+      [1.00, [220, 40, 45]],
+    ],
+    viridis: [
+      [0.00, [68, 1, 84]],
+      [0.25, [59, 82, 139]],
+      [0.50, [33, 145, 140]],
+      [0.75, [94, 201, 98]],
+      [1.00, [253, 231, 37]],
+    ],
+    inferno: [
+      [0.00, [10, 7, 34]],
+      [0.25, [87, 16, 110]],
+      [0.50, [188, 55, 84]],
+      [0.75, [249, 142, 9]],
+      [1.00, [252, 255, 164]],
+    ],
+    coolwarm: [
+      [0.00, [59, 76, 192]],
+      [0.25, [124, 159, 249]],
+      [0.50, [221, 221, 221]],
+      [0.75, [244, 152, 122]],
+      [1.00, [180, 4, 38]],
+    ],
+  };
+
+  function colormap(t, mapName, bands, swap) {
     t = clamp(t, 0, 1);
-    for (let i = 1; i < STOPS.length; i++) {
-      if (t <= STOPS[i][0]) {
-        const [t0, c0] = STOPS[i - 1], [t1, c1] = STOPS[i];
+    if (bands && bands > 1) t = Math.min(bands - 1, Math.floor(t * bands)) / (bands - 1);
+    if (swap) t = 1 - t;
+    const stops = MAPS[mapName] || MAPS.classic;
+    for (let i = 1; i < stops.length; i++) {
+      if (t <= stops[i][0]) {
+        const [t0, c0] = stops[i - 1], [t1, c1] = stops[i];
         const f = (t - t0) / (t1 - t0 || 1);
         return [Math.round(lerp(c0[0], c1[0], f)), Math.round(lerp(c0[1], c1[1], f)), Math.round(lerp(c0[2], c1[2], f))];
       }
     }
-    return STOPS[STOPS.length - 1][1].slice();
+    return stops[stops.length - 1][1].slice();
   }
-  function cssGradient(dir) {
-    const pts = STOPS.map(([t, c]) => `rgb(${c[0]},${c[1]},${c[2]}) ${(t * 100).toFixed(0)}%`);
+
+  function cssGradient(dir, mapName, bands, swap) {
+    const stops = MAPS[mapName] || MAPS.classic;
+    if (bands && bands > 1) {
+      const segs = [];
+      for (let i = 0; i < bands; i++) {
+        const c = colormap((i + 0.5) / bands, mapName, 0, swap);
+        const a = (i / bands * 100).toFixed(1);
+        const b = ((i + 1) / bands * 100).toFixed(1);
+        segs.push(`rgb(${c[0]},${c[1]},${c[2]}) ${a}% ${b}%`);
+      }
+      return `linear-gradient(${dir || 'to top'}, ${segs.join(',')})`;
+    }
+    const ordered = swap ? stops.map(([t, c]) => [1 - t, c]).reverse() : stops;
+    const pts = ordered.map(([t, c]) => `rgb(${c[0]},${c[1]},${c[2]}) ${(t * 100).toFixed(0)}%`);
     return `linear-gradient(${dir || 'to top'}, ${pts.join(',')})`;
   }
 

@@ -4,13 +4,35 @@
 FS.view = (function () {
   const U = FS.util;
   let renderer, scene, camera, canvas, host;
-  let mesh = null, meshGeo = null, meshMat = null;
-  let diesGroup = null, extraGroup = null, gridHelper = null;
+  let mesh = null, wireMesh = null, meshGeo = null, meshMat = null;
+  let diesGroup = null, extraGroup = null, markersGroup = null, gridHelper = null, axesHelper = null;
   let result = null, currentFrame = 0, fieldKey = null;
   let currentFrameData = null;
   let fieldRanges = {};
   let currentProfile = null;          // {r,z, values:{key:Float32Array}}
   const NT = 64;
+
+  // Target-app display & postprocessing options
+  const viewOpts = {
+    displayMode: 'shaded',   // 'shaded' | 'shaded-wire' | 'wireframe' | 'xray'
+    cutawayDeg: 360,         // 360 | 270 | 180
+    showDies: true,
+    showGrid: true,
+    showAxes: true,
+    showMinMax: true,
+    colormap: 'classic',     // 'classic' | 'viridis' | 'inferno' | 'coolwarm'
+    discrete: 12,            // 0 (continuous) | 8 | 12 | 16 | 24
+    distribution: 'uniform', // 'uniform' | 'log'
+    numFormat: 'normal',     // 'normal' | 'scientific'
+    decimals: null,          // null (auto) | 0..4
+    swapColors: false,
+    rangeOverride: null,     // { min, max } or null
+    clipAxis: 'none',        // 'none' | 'x' | 'y' | 'z'
+    clipPos: 0.5,            // 0..1
+  };
+  let clipPlane = null;
+  let lastMinMax = null;
+  let cadMesh = null;
 
   const cam = { theta: 0.85, phi: 1.05, radius: 200, target: new THREE.Vector3(0, 0, 0) };
   const pointers = new Map();
@@ -24,6 +46,8 @@ FS.view = (function () {
     renderer.outputEncoding = THREE.sRGBEncoding;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
+    renderer.localClippingEnabled = true;
+    if (THREE.Plane) clipPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e6);
 
     scene = new THREE.Scene();
     camera = new THREE.PerspectiveCamera(42, 1, 0.1, 20000);
@@ -41,7 +65,8 @@ FS.view = (function () {
 
     diesGroup = new THREE.Group();
     extraGroup = new THREE.Group();
-    scene.add(diesGroup, extraGroup);
+    markersGroup = new THREE.Group();
+    scene.add(diesGroup, extraGroup, markersGroup);
 
     bindControls();
     new ResizeObserver(resize).observe(host);
@@ -66,7 +91,38 @@ FS.view = (function () {
       cam.target.z + cam.radius * sp * Math.cos(cam.theta)
     );
     camera.lookAt(cam.target);
+    drawTriad();
     requestRender();
+  }
+
+  function drawTriad() {
+    const cv = document.getElementById('triadCanvas');
+    if (!cv || !cv.getContext) return;
+    const ctx = cv.getContext('2d');
+    const w = cv.width, h = cv.height, cx = w / 2, cy = h / 2, L = w * 0.34;
+    ctx.clearRect(0, 0, w, h);
+    const ct = Math.cos(cam.theta), st = Math.sin(cam.theta);
+    const cp = Math.cos(cam.phi), sp = Math.sin(cam.phi);
+    const proj = (vx, vy, vz) => {
+      // Camera basis projection
+      const rx = vx * ct - vz * st;
+      const ry = vy * sp - (vx * st + vz * ct) * cp;
+      return [cx + rx * L, cy - ry * L];
+    };
+    const axes = [
+      { v: [1, 0, 0], c: '#dc2626', lbl: 'X' },
+      { v: [0, 1, 0], c: '#16a34a', lbl: 'Z' },
+      { v: [0, 0, 1], c: '#2563eb', lbl: 'Y' },
+    ];
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    axes.forEach((a) => {
+      const [px, py] = proj(a.v[0], a.v[1], a.v[2]);
+      ctx.strokeStyle = a.c; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(px, py); ctx.stroke();
+      ctx.fillStyle = a.c;
+      ctx.fillText(a.lbl, px + (px - cx) * 0.25, py + (py - cy) * 0.25);
+    });
   }
 
   let rafId = null;
@@ -142,6 +198,8 @@ FS.view = (function () {
     else if (name === 'front') { cam.theta = 0; cam.phi = Math.PI / 2; }
     else if (name === 'top') { cam.theta = 0; cam.phi = 0.08; }
     else if (name === 'right') { cam.theta = Math.PI / 2; cam.phi = Math.PI / 2; }
+    else if (name === 'left') { cam.theta = -Math.PI / 2; cam.phi = Math.PI / 2; }
+    else if (name === 'bottom') { cam.theta = 0; cam.phi = Math.PI - 0.08; }
     if (name === 'fit') fitCamera();
     updateCamera();
   }
@@ -190,9 +248,17 @@ FS.view = (function () {
     return ranges;
   }
 
+  function activeRange(key) {
+    if (viewOpts.rangeOverride && isFinite(viewOpts.rangeOverride.min) && isFinite(viewOpts.rangeOverride.max) && viewOpts.rangeOverride.max > viewOpts.rangeOverride.min) {
+      return viewOpts.rangeOverride;
+    }
+    return fieldRanges[key] || { min: 0, max: 1 };
+  }
+
   function colorFor(value, range) {
-    const t = U.clamp((value - range.min) / (range.max - range.min || 1), 0, 1);
-    return U.colormap(t);
+    let t = U.clamp((value - range.min) / (range.max - range.min || 1), 0, 1);
+    if (viewOpts.distribution === 'log') t = Math.log1p(t * 9) / Math.log(10);
+    return U.colormap(t, viewOpts.colormap, viewOpts.discrete, viewOpts.swapColors);
   }
 
   /* ---------------- boundary profile extraction ---------------- */
@@ -253,8 +319,10 @@ FS.view = (function () {
     const pos = new Float32Array(count * 3);
     const col = new Float32Array(count * 3);
     const idx = [];
-    for (let t = 0; t < NT; t++) {
-      const t2 = (t + 1) % NT;
+    const openSector = viewOpts.cutawayDeg < 360;
+    const tLimit = openSector ? NT - 1 : NT;
+    for (let t = 0; t < tLimit; t++) {
+      const t2 = openSector ? (t + 1) : (t + 1) % NT;
       for (let i = 0; i < n - 1; i++) {
         const a = i * NT + t, b = (i + 1) * NT + t;
         const c = (i + 1) * NT + t2, d = i * NT + t2;
@@ -276,11 +344,13 @@ FS.view = (function () {
   function updateProfilePositions(profile, geo) {
     const n = profile.r.length;
     const pos = geo.attributes.position.array;
+    const maxAngle = U.deg(viewOpts.cutawayDeg || 360);
+    const denom = viewOpts.cutawayDeg < 360 ? (NT - 1) : NT;
     let p = 0;
     for (let i = 0; i < n; i++) {
       const r = profile.r[i], y = profile.z[i];
       for (let t = 0; t < NT; t++) {
-        const th = (t / NT) * Math.PI * 2;
+        const th = (t / denom) * maxAngle;
         pos[p++] = r * Math.cos(th);
         pos[p++] = y;
         pos[p++] = r * Math.sin(th);
@@ -292,7 +362,7 @@ FS.view = (function () {
   }
 
   function updateProfileColors(profile, geo, key) {
-    const range = fieldRanges[key] || { min: 0, max: 1 };
+    const range = activeRange(key);
     const vals = profile.values ? profile.values : profile.fields[key];
     const count = profile.r.length;
     const col = geo.attributes.color.array;
@@ -374,7 +444,7 @@ FS.view = (function () {
   }
 
   function updateDiagramColors(dg, geo, key) {
-    const range = fieldRanges[key] || { min: 0, max: 1 };
+    const range = activeRange(key);
     const vals = dg.fields[key];
     const n = dg.pts.length;
     const col = geo.attributes.color.array;
@@ -491,6 +561,7 @@ FS.view = (function () {
     }
 
     if (gridHelper) { scene.remove(gridHelper); gridHelper.geometry.dispose(); gridHelper.material.dispose(); }
+    if (axesHelper) { scene.remove(axesHelper); if (axesHelper.geometry) axesHelper.geometry.dispose(); if (axesHelper.material) axesHelper.material.dispose(); axesHelper = null; }
     const hint = (result && result.cameraHint) ? result.cameraHint : { maxR: 50, maxZ: 100, minZ: 0 };
     let radius = hint.maxR;
     let yFloor;
@@ -507,7 +578,86 @@ FS.view = (function () {
     gridHelper.position.y = yFloor;
     gridHelper.material.transparent = true;
     gridHelper.material.opacity = 0.5;
+    gridHelper.visible = viewOpts.showGrid;
     scene.add(gridHelper);
+
+    if (THREE.AxesHelper) {
+      axesHelper = new THREE.AxesHelper(Math.max(15, (radius || 40) * 0.45));
+      axesHelper.position.set(0, yFloor + 0.05, 0);
+      axesHelper.visible = viewOpts.showAxes;
+      scene.add(axesHelper);
+    }
+    diesGroup.visible = viewOpts.showDies;
+    extraGroup.visible = viewOpts.showDies;
+  }
+
+  function applyDisplayMode() {
+    if (!mesh || !meshMat) return;
+    if (wireMesh) {
+      scene.remove(wireMesh);
+      if (wireMesh.geometry) wireMesh.geometry.dispose();
+      if (wireMesh.material) wireMesh.material.dispose();
+      wireMesh = null;
+    }
+    const mode = viewOpts.displayMode;
+    meshMat.wireframe = (mode === 'wireframe');
+    meshMat.transparent = (mode === 'xray');
+    meshMat.opacity = (mode === 'xray') ? 0.52 : 1.0;
+    meshMat.needsUpdate = true;
+
+    if (mode === 'shaded-wire' && THREE.WireframeGeometry && THREE.LineSegments && THREE.LineBasicMaterial && meshGeo) {
+      wireMesh = new THREE.LineSegments(
+        new THREE.WireframeGeometry(meshGeo),
+        new THREE.LineBasicMaterial({ color: 0x0b1118, transparent: true, opacity: 0.26 })
+      );
+      scene.add(wireMesh);
+    }
+    updateClipPlane();
+  }
+
+  function updateClipPlane() {
+    if (!clipPlane) return;
+    const axis = viewOpts.clipAxis;
+    if (axis === 'none' || !result) {
+      if (meshMat) { meshMat.clippingPlanes = []; meshMat.needsUpdate = true; }
+      return;
+    }
+    const hint = result.cameraHint || { maxR: 50, maxZ: 100, minZ: 0 };
+    let lo = -50, hi = 50;
+    if (hint.box) {
+      const b = hint.box;
+      if (axis === 'x') { lo = b.x0; hi = b.x1; }
+      else if (axis === 'y') { lo = b.y0; hi = b.y1; }
+      else { lo = b.z0; hi = b.z1; }
+    } else {
+      if (axis === 'y') { lo = hint.minZ != null ? hint.minZ : 0; hi = hint.maxZ || 100; }
+      else { lo = -(hint.maxR || 50); hi = hint.maxR || 50; }
+    }
+    const pos = U.lerp(lo, hi, U.clamp(viewOpts.clipPos, 0.02, 0.98));
+    if (axis === 'x') clipPlane.set(new THREE.Vector3(-1, 0, 0), pos);
+    else if (axis === 'y') clipPlane.set(new THREE.Vector3(0, -1, 0), pos);
+    else clipPlane.set(new THREE.Vector3(0, 0, -1), pos);
+    if (meshMat) { meshMat.clippingPlanes = [clipPlane]; meshMat.needsUpdate = true; }
+  }
+
+  function updateMinMaxMarkers() {
+    clearGroup(markersGroup);
+    lastMinMax = null;
+    if (!result || !fieldKey) return;
+    const stats = getFieldStats(fieldKey);
+    if (!stats || !stats.count) return;
+    lastMinMax = { min: stats.min, max: stats.max, mean: stats.mean };
+    if (!viewOpts.showMinMax || !THREE.SphereGeometry || !THREE.MeshBasicMaterial) return;
+    const hint = result.cameraHint || { maxR: 50, maxZ: 100, minZ: 0 };
+    const rad = Math.max(0.8, ((hint.maxR || (hint.box ? (hint.box.x1 - hint.box.x0) * 0.5 : 40)) * 0.03));
+    const addPin = (pt, color) => {
+      if (!pt) return;
+      const m = new THREE.Mesh(new THREE.SphereGeometry(rad, 12, 10), new THREE.MeshBasicMaterial({ color }));
+      m.position.set(pt[0], pt[1], pt[2]);
+      markersGroup.add(m);
+    };
+    addPin(stats.minPt, 0x38bdf8);
+    addPin(stats.maxPt, 0xff4d4f);
   }
 
   function updateDies(profile) {
@@ -529,6 +679,100 @@ FS.view = (function () {
     }
   }
 
+  function rebuildMeshGeometry() {
+    if (!result) return;
+    if (mesh) {
+      scene.remove(mesh);
+      if (mesh.geometry) mesh.geometry.dispose();
+      mesh = null;
+    }
+    let n = 0;
+    if (result.frames) n = result.profileLen || (result.nz + 2);
+    else if (result.profile) n = result.profile.r.length;
+    else if (result.diagram) n = result.diagram.pts.length;
+    if (n <= 1) return;
+    meshGeo = result.diagram ? makeDiagramGeometry(n) : makeProfileGeometry(n, !!(result.profile && result.profile.closed));
+    mesh = new THREE.Mesh(meshGeo, meshMat);
+    scene.add(mesh);
+    if (result.frames && result.frames.length) {
+      currentProfile = frameProfile(result.frames[currentFrame], result.nr, result.nz, fieldKey);
+      updateProfilePositions(currentProfile, meshGeo);
+      updateProfileColors(currentProfile, meshGeo, fieldKey);
+    } else if (result.profile) {
+      currentProfile = { r: result.profile.r, z: result.profile.z, values: result.profile.fields[fieldKey] };
+      updateProfilePositions(currentProfile, meshGeo);
+      updateProfileColors(currentProfile, meshGeo, fieldKey);
+    } else if (result.diagram) {
+      updateDiagramPositions(result.diagram, meshGeo);
+      updateDiagramColors(result.diagram, meshGeo, fieldKey);
+    }
+    applyDisplayMode();
+    requestRender();
+  }
+
+  function formatLegendVal(val, def) {
+    if (!isFinite(val)) return '—';
+    const d = viewOpts.decimals != null ? viewOpts.decimals : (def && def.digits != null ? def.digits : 2);
+    if (viewOpts.numFormat === 'scientific') return Number(val).toExponential(Math.max(1, d));
+    return U.fmt(val, d);
+  }
+
+  function refreshLegendUI() {
+    if (!result || !fieldKey) return;
+    const defs = result.fieldDefs || [];
+    const def = defs.find((d) => d.key === fieldKey) || defs[0];
+    if (!def) return;
+    const r = activeRange(fieldKey);
+    const lName = document.getElementById('legendName');
+    const lMax = document.getElementById('legendMax');
+    const lMin = document.getElementById('legendMin');
+    const lBar = document.querySelector('#legend .bar');
+    const lTicks = document.getElementById('legendTicks');
+    if (lName) lName.textContent = def.label + (def.unit ? ' [' + def.unit + ']' : '');
+    if (lMax) lMax.textContent = formatLegendVal(r.max, def);
+    if (lMin) lMin.textContent = formatLegendVal(r.min, def);
+    if (lBar) lBar.style.background = U.cssGradient('to top', viewOpts.colormap, viewOpts.discrete, viewOpts.swapColors);
+    if (lTicks) {
+      const steps = 6;
+      const html = [];
+      for (let i = steps; i >= 0; i--) {
+        const u = i / steps;
+        const v = viewOpts.distribution === 'log'
+          ? r.min + ((Math.pow(10, u) - 1) / 9) * (r.max - r.min)
+          : U.lerp(r.min, r.max, u);
+        html.push(`<span>${formatLegendVal(v, def)}</span>`);
+      }
+      lTicks.innerHTML = html.join('');
+    }
+  }
+
+  function setImportedCAD(cadData) {
+    clearImportedCAD();
+    if (!cadData || !cadData.positions || !THREE.BufferGeometry) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(cadData.positions, 3));
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xb0bec5, metalness: 0.4, roughness: 0.45,
+      transparent: true, opacity: 0.42, side: THREE.DoubleSide,
+    });
+    cadMesh = new THREE.Mesh(geo, mat);
+    const b = cadData.bounds;
+    cadMesh.position.set(-(b.x0 + b.x1) / 2, -b.y0, -(b.z0 + b.z1) / 2);
+    scene.add(cadMesh);
+    requestRender();
+  }
+
+  function clearImportedCAD() {
+    if (cadMesh) {
+      scene.remove(cadMesh);
+      if (cadMesh.geometry) cadMesh.geometry.dispose();
+      if (cadMesh.material) cadMesh.material.dispose();
+      cadMesh = null;
+      requestRender();
+    }
+  }
+
   /* ---------------- public ---------------- */
   function setResult(res) {
     result = res;
@@ -541,6 +785,12 @@ FS.view = (function () {
       if (mesh.geometry) mesh.geometry.dispose();
       if (mesh.material) mesh.material.dispose();
       mesh = null;
+    }
+    if (wireMesh) {
+      scene.remove(wireMesh);
+      if (wireMesh.geometry) wireMesh.geometry.dispose();
+      if (wireMesh.material) wireMesh.material.dispose();
+      wireMesh = null;
     }
     meshMat = new THREE.MeshStandardMaterial({
       vertexColors: true, metalness: 0.28, roughness: 0.52, side: THREE.DoubleSide,
@@ -580,9 +830,11 @@ FS.view = (function () {
       setField(fieldKey);
     }
 
+    applyDisplayMode();
     fitCamera();
-    document.getElementById('legend').style.display = n > 1 && defs.length ? '' : 'none';
-    document.querySelector('#legend .bar').style.background = U.cssGradient('to top');
+    const leg = document.getElementById('legend');
+    if (leg) leg.style.display = n > 1 && defs.length ? '' : 'none';
+    refreshLegendUI();
     requestRender();
   }
 
@@ -596,6 +848,11 @@ FS.view = (function () {
     updateProfilePositions(currentProfile, meshGeo);
     updateProfileColors(currentProfile, meshGeo, fieldKey);
     updateDies(currentProfile);
+    if (wireMesh && THREE.WireframeGeometry && meshGeo) {
+      wireMesh.geometry.dispose();
+      wireMesh.geometry = new THREE.WireframeGeometry(meshGeo);
+    }
+    updateMinMaxMarkers();
     requestRender();
   }
 
@@ -604,10 +861,7 @@ FS.view = (function () {
     const defs = result.fieldDefs || [];
     const def = defs.find((d) => d.key === key) || defs[0];
     if (!def) return;
-    const r = fieldRanges[key] || { min: 0, max: 1 };
-    document.getElementById('legendName').textContent = def.label + (def.unit ? ' [' + def.unit + ']' : '');
-    document.getElementById('legendMax').textContent = U.fmt(r.max, def.digits);
-    document.getElementById('legendMin').textContent = U.fmt(r.min, def.digits);
+    refreshLegendUI();
     if (result.frames) {
       currentProfile = frameProfile(result.frames[currentFrame], result.nr, result.nz, fieldKey);
       updateProfileColors(currentProfile, meshGeo, fieldKey);
@@ -617,17 +871,184 @@ FS.view = (function () {
       currentProfile = { r: result.profile.r, z: result.profile.z, values: result.profile.fields[fieldKey] };
       updateProfileColors(currentProfile, meshGeo, fieldKey);
     }
+    updateMinMaxMarkers();
     requestRender();
+  }
+
+  function getFieldStats(key) {
+    if (!result) return null;
+    const k = key || fieldKey;
+    let arr = null;
+    let minPt = null, maxPt = null;
+    if (result.frames && result.frames.length) {
+      const f = result.frames[currentFrame] || result.frames[0];
+      arr = f.fields && f.fields[k];
+      if (arr && f.r && f.z) {
+        let mn = Infinity, mx = -Infinity, imn = 0, imx = 0;
+        for (let i = 0; i < arr.length; i++) {
+          if (arr[i] < mn) { mn = arr[i]; imn = i; }
+          if (arr[i] > mx) { mx = arr[i]; imx = i; }
+        }
+        minPt = [f.r[imn] || 0, f.z[imn] || 0, 0];
+        maxPt = [f.r[imx] || 0, f.z[imx] || 0, 0];
+      }
+    } else if (result.profile && result.profile.fields) {
+      arr = result.profile.fields[k];
+      if (arr) {
+        let mn = Infinity, mx = -Infinity, imn = 0, imx = 0;
+        for (let i = 0; i < arr.length; i++) {
+          if (arr[i] < mn) { mn = arr[i]; imn = i; }
+          if (arr[i] > mx) { mx = arr[i]; imx = i; }
+        }
+        minPt = [result.profile.r[imn] || 0, result.profile.z[imn] || 0, 0];
+        maxPt = [result.profile.r[imx] || 0, result.profile.z[imx] || 0, 0];
+      }
+    } else if (result.diagram && result.diagram.fields) {
+      arr = result.diagram.fields[k];
+      if (arr) {
+        let mn = Infinity, mx = -Infinity, imn = 0, imx = 0;
+        for (let i = 0; i < arr.length; i++) {
+          if (arr[i] < mn) { mn = arr[i]; imn = i; }
+          if (arr[i] > mx) { mx = arr[i]; imx = i; }
+        }
+        minPt = [result.diagram.pts[imn][0], result.diagram.pts[imn][1], 0];
+        maxPt = [result.diagram.pts[imx][0], result.diagram.pts[imx][1], 0];
+      }
+    }
+    if (!arr || !arr.length) return null;
+    const sorted = Array.from(arr).filter((v) => isFinite(v)).sort((a, b) => a - b);
+    if (!sorted.length) return null;
+    const min = sorted[0], max = sorted[sorted.length - 1];
+    const mean = sorted.reduce((a, b) => a + b, 0) / sorted.length;
+    const median = sorted[Math.floor(sorted.length / 2)];
+    const variance = sorted.reduce((a, b) => a + (b - mean) * (b - mean), 0) / sorted.length;
+    const std = Math.sqrt(variance);
+    const nBins = 14;
+    const bins = new Array(nBins).fill(0);
+    const span = max - min || 1;
+    sorted.forEach((v) => {
+      const bi = Math.min(nBins - 1, Math.floor(((v - min) / span) * nBins));
+      bins[bi]++;
+    });
+    return { count: sorted.length, min, max, mean, median, std, bins, minPt, maxPt };
+  }
+
+  function addCustomField(key, label, unit, expr, mat) {
+    if (!result || !FS.libraries) throw new Error('No active result');
+    const evalF = FS.libraries.evalFormula;
+    const computeOn = (len, getVars) => {
+      const out = new Float32Array(len);
+      for (let i = 0; i < len; i++) out[i] = evalF(expr, getVars(i));
+      return out;
+    };
+    const baseMat = { K: mat ? mat.K : 800, n: mat ? mat.n : 0.2, T0: mat ? mat.T0 : 20 };
+    if (result.frames && result.frames.length) {
+      result.frames.forEach((fr) => {
+        const fkeys = Object.keys(fr.fields);
+        const firstKey = fkeys[0];
+        const len = fr.fields[firstKey].length;
+        fr.fields[key] = computeOn(len, (i) => {
+          const vars = Object.assign({ r: fr.r ? fr.r[i] : 0, z: fr.z ? fr.z[i] : 0, v: fr.fields[firstKey][i] }, baseMat);
+          fkeys.forEach((fk) => { vars[fk] = fr.fields[fk][i]; });
+          return vars;
+        });
+      });
+    } else if (result.profile && result.profile.fields) {
+      const fkeys = Object.keys(result.profile.fields);
+      const firstKey = fkeys[0];
+      const len = result.profile.fields[firstKey].length;
+      result.profile.fields[key] = computeOn(len, (i) => {
+        const vars = Object.assign({ r: result.profile.r[i], z: result.profile.z[i], v: result.profile.fields[firstKey][i] }, baseMat);
+        fkeys.forEach((fk) => { vars[fk] = result.profile.fields[fk][i]; });
+        return vars;
+      });
+    } else if (result.diagram && result.diagram.fields) {
+      const fkeys = Object.keys(result.diagram.fields);
+      const firstKey = fkeys[0];
+      const len = result.diagram.fields[firstKey].length;
+      result.diagram.fields[key] = computeOn(len, (i) => {
+        const vars = Object.assign({ x: result.diagram.pts[i][0], y: result.diagram.pts[i][1], v: result.diagram.fields[firstKey][i] }, baseMat);
+        fkeys.forEach((fk) => { vars[fk] = result.diagram.fields[fk][i]; });
+        return vars;
+      });
+    }
+    const existing = result.fieldDefs.find((d) => d.key === key);
+    const def = { key, label: label || key, unit: unit || '', digits: 2, custom: true };
+    if (existing) Object.assign(existing, def);
+    else result.fieldDefs.push(def);
+    fieldRanges = computeRanges(result);
+    setField(key);
+    return def;
+  }
+
+  function setDisplayMode(mode) { viewOpts.displayMode = mode; applyDisplayMode(); requestRender(); }
+  function setCutaway(deg) { viewOpts.cutawayDeg = deg; rebuildMeshGeometry(); }
+  function setClip(axis, pos) { viewOpts.clipAxis = axis; if (pos != null) viewOpts.clipPos = pos; updateClipPlane(); requestRender(); }
+  function setShowDies(on) { viewOpts.showDies = !!on; if (diesGroup) diesGroup.visible = viewOpts.showDies; if (extraGroup) extraGroup.visible = viewOpts.showDies; requestRender(); }
+  function setShowGrid(on) { viewOpts.showGrid = !!on; if (gridHelper) gridHelper.visible = viewOpts.showGrid; requestRender(); }
+  function setShowAxes(on) { viewOpts.showAxes = !!on; if (axesHelper) axesHelper.visible = viewOpts.showAxes; requestRender(); }
+  function setShowMinMax(on) { viewOpts.showMinMax = !!on; updateMinMaxMarkers(); requestRender(); }
+  function setColormap(name) { viewOpts.colormap = name || 'classic'; if (fieldKey) setField(fieldKey); }
+  function setDiscrete(bands) { viewOpts.discrete = parseInt(bands, 10) || 0; if (fieldKey) setField(fieldKey); }
+  function setDistribution(dist) { viewOpts.distribution = dist || 'uniform'; if (fieldKey) setField(fieldKey); }
+  function setNumFormat(fmt) { viewOpts.numFormat = fmt || 'normal'; refreshLegendUI(); }
+  function setDecimals(dec) { viewOpts.decimals = dec == null || dec === '' ? null : parseInt(dec, 10); refreshLegendUI(); }
+  function setSwapColors(on) { viewOpts.swapColors = !!on; if (fieldKey) setField(fieldKey); }
+  function setRangeOverride(min, max) {
+    viewOpts.rangeOverride = (min != null && max != null && isFinite(min) && isFinite(max) && max > min) ? { min, max } : null;
+    if (fieldKey) setField(fieldKey);
+  }
+  function getViewSettings() {
+    return Object.assign({}, viewOpts, {
+      fieldKey,
+      currentFrame,
+      cam: { theta: cam.theta, phi: cam.phi, radius: cam.radius, target: [cam.target.x, cam.target.y, cam.target.z] },
+    });
+  }
+  function applyViewSettings(preset) {
+    if (!preset) return;
+    if (preset.displayMode) viewOpts.displayMode = preset.displayMode;
+    if (preset.cutawayDeg) viewOpts.cutawayDeg = preset.cutawayDeg;
+    if (preset.showDies != null) setShowDies(preset.showDies);
+    if (preset.showGrid != null) setShowGrid(preset.showGrid);
+    if (preset.showAxes != null) setShowAxes(preset.showAxes);
+    if (preset.showMinMax != null) viewOpts.showMinMax = preset.showMinMax;
+    if (preset.colormap) viewOpts.colormap = preset.colormap;
+    if (preset.discrete != null) viewOpts.discrete = preset.discrete;
+    if (preset.swapColors != null) viewOpts.swapColors = preset.swapColors;
+    viewOpts.rangeOverride = preset.rangeOverride || null;
+    if (preset.clipAxis) { viewOpts.clipAxis = preset.clipAxis; viewOpts.clipPos = preset.clipPos != null ? preset.clipPos : 0.5; }
+    if (preset.cam) {
+      cam.theta = preset.cam.theta; cam.phi = preset.cam.phi; cam.radius = preset.cam.radius;
+      if (preset.cam.target) cam.target.set(preset.cam.target[0], preset.cam.target[1], preset.cam.target[2]);
+      updateCamera();
+    }
+    rebuildMeshGeometry();
+    if (preset.fieldKey && result && result.fieldDefs.some((d) => d.key === preset.fieldKey)) setField(preset.fieldKey);
+    if (preset.currentFrame != null && result && result.frames) showFrame(preset.currentFrame);
   }
 
   function getFrameCount() { return result && result.frames ? result.frames.length : 0; }
   function getCurrentFrame() { return currentFrame; }
+  function getCurrentField() { return fieldKey; }
+  function getMinMax() { return lastMinMax; }
   function getResult() { return result; }
+  function getOptions() { return Object.assign({}, viewOpts); }
 
   function screenshot() {
     renderer.render(scene, camera);
     return canvas.toDataURL('image/png');
   }
 
-  return { init, setView, setResult, showFrame, setField, getFrameCount, getCurrentFrame, getResult, fitCamera, screenshot, resize };
+  return {
+    init, setView, setResult, showFrame, setField,
+    getFrameCount, getCurrentFrame, getCurrentField, getResult, getMinMax, getOptions,
+    getFieldStats, addCustomField,
+    setDisplayMode, setCutaway, setClip,
+    setShowDies, setShowGrid, setShowAxes, setShowMinMax,
+    setColormap, setDiscrete, setDistribution, setNumFormat, setDecimals, setSwapColors, setRangeOverride,
+    setImportedCAD, clearImportedCAD,
+    getViewSettings, applyViewSettings,
+    fitCamera, screenshot, resize,
+  };
 })();

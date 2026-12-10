@@ -125,5 +125,107 @@ FS.materials = (function () {
     return s / N;
   }
 
-  return { list: M, byKey, get, flow, meanFlow };
+  // Ensure directional Lankford coefficients r0, r45, r90 are populated.
+  function anisotropyCoeffs(mat) {
+    const r = Math.max(0.1, mat.r != null ? +mat.r : 1.0);
+    const r0 = Math.max(0.1, mat.r0 != null ? +mat.r0 : r * 0.94);
+    const r45 = Math.max(0.1, mat.r45 != null ? +mat.r45 : r * 0.88);
+    const r90 = Math.max(0.1, mat.r90 != null ? +mat.r90 : r * 1.12);
+    const rBar = (r0 + 2 * r45 + r90) / 4;
+    const dr = (r0 - 2 * r45 + r90) / 2;
+    return { r0, r45, r90, rBar, dr };
+  }
+
+  // Hill48 quadratic plane-stress parameters (normalized so sigma_0 = 1).
+  // Supports 4 input modes: 'r-values', 'stress', 'mixed', 'parameters'.
+  function hill48Params(mat) {
+    const mode = mat.anisoInputMode || 'r-values';
+    const { r0, r45, r90 } = anisotropyCoeffs(mat);
+    let F, G, H, N;
+    if (mode === 'parameters' && mat.hillF != null && mat.hillG != null && mat.hillH != null && mat.hillN != null) {
+      F = Math.max(0.05, +mat.hillF); G = Math.max(0.05, +mat.hillG);
+      H = Math.max(0.05, +mat.hillH); N = Math.max(0.05, +mat.hillN);
+    } else if (mode === 'stress') {
+      const s0 = Math.max(0.2, mat.sig0Ratio != null ? +mat.sig0Ratio : 1.0);
+      const s45 = Math.max(0.2, mat.sig45Ratio != null ? +mat.sig45Ratio : 1.02);
+      const s90 = Math.max(0.2, mat.sig90Ratio != null ? +mat.sig90Ratio : 1.04);
+      const sb = Math.max(0.2, mat.sigBRatio != null ? +mat.sigBRatio : 1.08);
+      const a0 = 1 / (s0 * s0), a90 = 1 / (s90 * s90), ab = 1 / (sb * sb), a45 = 1 / (s45 * s45);
+      F = 0.5 * (a90 + ab - a0);
+      G = 0.5 * (a0 + ab - a90);
+      H = 0.5 * (a0 + a90 - ab);
+      N = 0.5 * (4 * a45 - ab);
+      F = Math.max(0.05, F); G = Math.max(0.05, G); H = Math.max(0.05, H); N = Math.max(0.05, N);
+    } else if (mode === 'mixed') {
+      const s45 = Math.max(0.2, mat.sig45Ratio != null ? +mat.sig45Ratio : 1.02);
+      H = r0 / (1 + r0);
+      G = 1 / (1 + r0);
+      F = r0 / (r90 * (1 + r0));
+      N = 0.5 * (4 / (s45 * s45) - (F + G));
+      N = Math.max(0.05, N);
+    } else {
+      H = r0 / (1 + r0);
+      G = 1 / (1 + r0);
+      F = r0 / (r90 * (1 + r0));
+      N = (r0 + r90) * (1 + 2 * r45) / (2 * r90 * (1 + r0));
+    }
+    return { F, G, H, N, r0, r45, r90 };
+  }
+
+  // Directional r(theta) from Hill48 (theta in degrees from rolling direction).
+  function directionalR(mat, thetaDeg) {
+    const { F, G, H, N } = hill48Params(mat);
+    const th = thetaDeg * Math.PI / 180;
+    const c = Math.cos(th), s = Math.sin(th);
+    const c2 = c * c, s2 = s * s;
+    const num = H + (2 * N - F - G - 4 * H) * s2 * c2;
+    const den = F * s2 + G * c2;
+    return Math.max(0.05, num / Math.max(1e-6, den));
+  }
+
+  // Directional normalized yield stress sigma(theta) / sigma_0 for Hill48 or Barlat-like exponent.
+  function directionalYield(mat, thetaDeg) {
+    const { F, G, H, N } = hill48Params(mat);
+    const th = thetaDeg * Math.PI / 180;
+    const c = Math.cos(th), s = Math.sin(th);
+    const c2 = c * c, s2 = s * s;
+    const q = F * s2 * s2 + G * c2 * c2 + H * (c2 - s2) * (c2 - s2) + 2 * N * s2 * c2;
+    const hill = 1 / Math.sqrt(Math.max(1e-6, q));
+    if (mat.anisoModel === 'barlat91') {
+      // Barlat Yld91-style flattened FCC exponent (m=8) blend for aluminium alloys
+      return 1 + 0.72 * (hill - 1);
+    }
+    return hill;
+  }
+
+  // Plane-stress yield locus points [sigma1/sigma0, sigma2/sigma0] in principal stress space.
+  function yieldLocus(mat, nPts) {
+    const count = nPts || 96;
+    const { F, G, H } = hill48Params(mat);
+    const isBarlat = mat.anisoModel === 'barlat91';
+    const exp = isBarlat ? 8 : 2;
+    const pts = [];
+    for (let i = 0; i <= count; i++) {
+      const a = (i / count) * Math.PI * 2;
+      const c = Math.cos(a), s = Math.sin(a);
+      let r;
+      if (isBarlat) {
+        const k1 = Math.pow(Math.abs(c), exp) * (G + H);
+        const k2 = Math.pow(Math.abs(s), exp) * (F + H);
+        const k3 = Math.pow(Math.abs(c - s), exp) * H;
+        const val = (k1 + k2 + k3) / Math.max(1e-6, G + H + H);
+        r = Math.pow(Math.max(1e-6, val), -1 / exp);
+      } else {
+        const q = (G + H) * c * c - 2 * H * c * s + (F + H) * s * s;
+        r = 1 / Math.sqrt(Math.max(1e-6, q));
+      }
+      pts.push([r * c, r * s]);
+    }
+    return pts;
+  }
+
+  return {
+    list: M, byKey, get, flow, meanFlow,
+    anisotropyCoeffs, hill48Params, directionalR, directionalYield, yieldLocus,
+  };
 })();

@@ -172,5 +172,142 @@ FS.charts = (function () {
     ctx.fillText('● strain path   — FLC', pad.l + 4, h - 4);
   }
 
-  return { drawLine, drawFLD };
+  function drawHistogram(canvas, stats, def) {
+    if (!canvas || !stats || !stats.bins) return;
+    const { ctx, w, h } = prep(canvas);
+    const pad = { l: 44, r: 16, t: 22, b: 30 };
+    const maxCnt = Math.max(1, Math.max.apply(null, stats.bins));
+    const xr = { lo: stats.min, hi: stats.max === stats.min ? stats.min + 1 : stats.max, ticks: [stats.min, (stats.min + stats.max) / 2, stats.max] };
+    const yr = niceRange(0, maxCnt);
+    const label = def ? def.label + (def.unit ? ' [' + def.unit + ']' : '') : 'Value';
+    const { X, Y } = drawAxes(ctx, w, h, pad, xr, yr, label, 'Count', { title: 'Field distribution histogram' });
+
+    const n = stats.bins.length;
+    const bw = (w - pad.l - pad.r) / n;
+    for (let i = 0; i < n; i++) {
+      const cnt = stats.bins[i];
+      const x0 = pad.l + i * bw + 1;
+      const y0 = Y(cnt);
+      const bh = Math.max(0, h - pad.b - y0);
+      const c = U.colormap((i + 0.5) / n);
+      ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},0.85)`;
+      ctx.fillRect(x0, y0, Math.max(1, bw - 2), bh);
+    }
+    // Mean marker
+    const mx = X(stats.mean);
+    ctx.strokeStyle = '#ffffff';
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(mx, pad.t); ctx.lineTo(mx, h - pad.b); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  function drawFlowCurve(canvas, mat, T, epsDot) {
+    if (!canvas || !mat) return;
+    const { ctx, w, h } = prep(canvas);
+    const pad = { l: 48, r: 18, t: 24, b: 30 };
+    const temps = [T != null ? T : mat.T0];
+    if (mat.Tmax && mat.Tmax > 350) {
+      const base = temps[0];
+      temps.push(Math.max(20, base - 150), Math.min(mat.Tmax, base + 100));
+    } else {
+      temps.push(temps[0] + 100);
+    }
+    const maxEps = Math.min(2.0, Math.max(0.5, mat.ductility || 1.0));
+    let maxSig = 10;
+    const series = temps.map((tp) => {
+      const pts = [];
+      for (let i = 0; i <= 30; i++) {
+        const ep = maxEps * (i / 30);
+        const sg = FS.materials.flow(mat, ep, epsDot || 1, tp);
+        maxSig = Math.max(maxSig, sg);
+        pts.push([ep, sg]);
+      }
+      return { tp, pts };
+    });
+    const xr = { lo: 0, hi: maxEps, ticks: [0, maxEps * 0.25, maxEps * 0.5, maxEps * 0.75, maxEps] };
+    const yr = niceRange(0, maxSig * 1.08);
+    const { X, Y } = drawAxes(ctx, w, h, pad, xr, yr, 'True strain ε', 'Flow stress σ (MPa)', { title: `Flow curves — ${mat.name} (ε̇ = ${epsDot || 1} s⁻¹)` });
+    const cols = ['#ff9f1c', '#4cc2ff', '#3ddc84'];
+    series.forEach((s, idx) => {
+      ctx.strokeStyle = cols[idx % cols.length];
+      ctx.lineWidth = idx === 0 ? 2.2 : 1.5;
+      ctx.beginPath();
+      s.pts.forEach((p, j) => { const px = X(p[0]), py = Y(p[1]); j ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.stroke();
+      ctx.fillStyle = cols[idx % cols.length];
+      ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.font = '10px sans-serif';
+      ctx.fillText(`${Math.round(s.tp)} °C`, w - pad.r - 4, pad.t + 4 + idx * 13);
+    });
+  }
+
+  function drawAnisotropy(canvas, mat, mode) {
+    if (!canvas || !mat) return;
+    const { ctx, w, h } = prep(canvas);
+    const pad = { l: 48, r: 18, t: 24, b: 30 };
+    if (mode === 'locus') {
+      const pts = FS.materials.yieldLocus(mat, 96);
+      const xr = { lo: -1.4, hi: 1.4, ticks: [-1.0, -0.5, 0, 0.5, 1.0] };
+      const yr = { lo: -1.4, hi: 1.4, ticks: [-1.0, -0.5, 0, 0.5, 1.0] };
+      const { X, Y } = drawAxes(ctx, w, h, pad, xr, yr, 'σ₁ / σ₀', 'σ₂ / σ₀', {
+        title: `Yield locus (${mat.anisoModel === 'barlat91' ? 'Barlat Yld91' : 'Hill 1948'}) — ${mat.name}`
+      });
+      // Von Mises isotropic reference
+      ctx.strokeStyle = 'rgba(127,147,169,0.5)';
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      for (let i = 0; i <= 96; i++) {
+        const a = (i / 96) * Math.PI * 2;
+        const r = 1 / Math.sqrt(Math.cos(a) ** 2 - Math.cos(a) * Math.sin(a) + Math.sin(a) ** 2);
+        const px = X(r * Math.cos(a)), py = Y(r * Math.sin(a));
+        i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = '#4cc2ff';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      pts.forEach((p, i) => { const px = X(p[0]), py = Y(p[1]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.stroke();
+      return;
+    }
+
+    const xs = [], ysR = [], ysS = [];
+    for (let a = 0; a <= 90; a += 5) {
+      xs.push(a);
+      ysR.push(FS.materials.directionalR(mat, a));
+      ysS.push(FS.materials.directionalYield(mat, a));
+    }
+    const maxY = Math.max(1.4, Math.max.apply(null, ysR) * 1.15);
+    const xr = { lo: 0, hi: 90, ticks: [0, 15, 30, 45, 60, 75, 90] };
+    const yr = niceRange(0, maxY);
+    const { X, Y } = drawAxes(ctx, w, h, pad, xr, yr, 'Angle to rolling direction θ (°)', 'r(θ)  /  σ(θ)/σ₀', { title: `Directional anisotropy — ${mat.name}` });
+    ctx.strokeStyle = '#ff9f1c'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    xs.forEach((a, i) => { const px = X(a), py = Y(ysR[i]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.stroke();
+    ctx.strokeStyle = '#4cc2ff'; ctx.lineWidth = 1.8; ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    xs.forEach((a, i) => { const px = X(a), py = Y(ysS[i]); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ff9f1c'; ctx.textAlign = 'right'; ctx.textBaseline = 'top'; ctx.font = '10px sans-serif';
+    ctx.fillText('— r(θ)', w - pad.r - 4, pad.t + 4);
+    ctx.fillStyle = '#4cc2ff';
+    ctx.fillText('--- σ(θ)/σ₀', w - pad.r - 4, pad.t + 17);
+  }
+
+  function drawSweep(canvas, sweep) {
+    if (!canvas || !sweep || !sweep.rows || !sweep.rows.length) return;
+    const xs = sweep.rows.map((r) => r.paramVal);
+    const ys = sweep.rows.map((r) => r.peakLoad);
+    drawLine(canvas, {
+      title: `DoE Sweep: ${sweep.yLabel || 'Peak Load'} vs ${sweep.paramLabel}`,
+      xLabel: sweep.paramLabel + (sweep.paramUnit ? ` (${sweep.paramUnit})` : ''),
+      yLabel: sweep.yLabel || 'Peak Load (kN)',
+      x: xs, y: ys,
+    }, null);
+  }
+
+  return { drawLine, drawFLD, drawHistogram, drawFlowCurve, drawAnisotropy, drawSweep };
 })();

@@ -3,33 +3,367 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>WebForge — Forming Simulation</title>
-<meta name="description" content="Offline desktop metal-forming estimator: upsetting, extrusion, closed-die forging, deep drawing, bending and blanking.">
-<meta name="theme-color" content="#0a111a">
+<title>WebForge — Forming Simulation Suite</title>
+<meta name="description" content="Offline desktop metal-forming simulation suite: bulk forming, sheet forming, die stress, stage chains, FLD, anisotropy and DoE.">
+<meta name="theme-color" content="#0b1118">
 <link rel="icon" type="image/svg+xml" href="icon.svg">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <div id="app">
 
+  <!-- Top Menu Bar & Quick Access -->
   <header id="topbar">
-    <button class="iconbtn only-mobile" id="btnLeft" title="Setup">☰</button>
-    <div class="brand"><span class="logo">▰</span> WebForge <small>forming simulation</small></div>
-    <input id="projName" class="projname" value="Untitled project" spellcheck="false">
+    <button class="iconbtn only-mobile" id="btnLeft" title="Model & Tree">☰</button>
+    <div class="brand" title="WebForge Forming Simulation">
+      <svg class="brand-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+        <polygon points="3,6 15,6 12,11 3,11" fill="#ff9f1c"/>
+        <polygon points="6,13 21,13 18,18 6,18" fill="#4cc2ff"/>
+      </svg>
+      <span>WebForge</span>
+      <small>Forming Suite</small>
+    </div>
+
+    <nav id="menubar" class="menubar" aria-label="Application menu">
+      <div class="menu-item">
+        <button class="menu-btn" data-menu="file">File</button>
+        <div class="menu-drop" id="menu-file">
+          <button data-cmd="newProject">New Project <kbd>Ctrl+N</kbd></button>
+          <button data-cmd="openProject">Open Project… <kbd>Ctrl+O</kbd></button>
+          <button data-cmd="saveProject">Save Project <kbd>Ctrl+S</kbd></button>
+          <button data-cmd="importCAD">Import CAD Geometry (.stl/.obj)…</button>
+          <hr>
+          <button data-cmd="exportCSV">Export CSV Data…</button>
+          <button data-cmd="exportUNV">Export UNV Mesh/Field…</button>
+          <button data-cmd="exportPNG">Export Viewport PNG…</button>
+          <button data-cmd="exportReport">Export HTML Engineering Report…</button>
+          <hr>
+          <div class="menu-sublabel">Recent Projects</div>
+          <div id="recentList"></div>
+        </div>
+      </div>
+      <div class="menu-item">
+        <button class="menu-btn" data-menu="edit">Edit</button>
+        <div class="menu-drop" id="menu-edit">
+          <button data-cmd="resetDefaults">Reset Active Process Defaults</button>
+          <button data-cmd="copySummary">Copy Results Summary</button>
+          <hr>
+          <button data-cmd="toggleTheme">Switch Dark / Light CAE Theme</button>
+        </div>
+      </div>
+      <div class="menu-item">
+        <button class="menu-btn" data-menu="view">View</button>
+        <div class="menu-drop" id="menu-view">
+          <button data-cmd="view:iso">Isometric View</button>
+          <button data-cmd="view:front">Front View</button>
+          <button data-cmd="view:top">Top View</button>
+          <button data-cmd="view:right">Right View</button>
+          <button data-cmd="view:left">Left View</button>
+          <button data-cmd="view:fit">Fit to Window</button>
+          <hr>
+          <button data-cmd="mode:shaded">Display: Shaded</button>
+          <button data-cmd="mode:shaded-wire">Display: Shaded + Mesh Edges</button>
+          <button data-cmd="mode:wireframe">Display: Wireframe</button>
+          <button data-cmd="mode:xray">Display: X-Ray Translucent</button>
+          <hr>
+          <button data-cmd="toggleDies">Toggle Tooling / Dies</button>
+          <button data-cmd="toggleGrid">Toggle Floor Grid</button>
+          <button data-cmd="toggleAxes">Toggle Coordinate Axes</button>
+          <button data-cmd="toggleMinMax">Toggle Min/Max Pins</button>
+          <button data-cmd="openLegendModal">Legend &amp; Contour Options…</button>
+        </div>
+      </div>
+      <div class="menu-item">
+        <button class="menu-btn" data-menu="model">Model</button>
+        <div class="menu-drop" id="menu-model">
+          <button data-cmd="openProcessCatalog">Process Catalog (32 Processes)…</button>
+          <button data-cmd="openMaterialLib">Material &amp; Anisotropy Library…</button>
+          <button data-cmd="openContactModal">Contact Table &amp; Die Springs…</button>
+          <hr>
+          <button data-cmd="addStage">Add Current Process to Stage Chain</button>
+          <button data-cmd="spawnSpringback">Chain Constrained Springback from Result</button>
+        </div>
+      </div>
+      <div class="menu-item">
+        <button class="menu-btn" data-menu="sim">Simulation</button>
+        <div class="menu-drop" id="menu-sim">
+          <button data-cmd="modelCheck">Run Model Check <kbd>F7</kbd></button>
+          <button data-cmd="runSim">Run Active Process <kbd>F5</kbd></button>
+          <button data-cmd="runChain">Run Stage Control Chain</button>
+          <button data-cmd="stopPlay">Stop Animation</button>
+          <hr>
+          <button data-cmd="openDoE">DoE / Parameter Sweep Study…</button>
+        </div>
+      </div>
+      <div class="menu-item">
+        <button class="menu-btn" data-menu="results">Results</button>
+        <div class="menu-drop" id="menu-results">
+          <button data-cmd="tab:summary">Summary &amp; Checks</button>
+          <button data-cmd="tab:chart">Time-History Chart</button>
+          <button data-cmd="tab:fld">Forming Limit Diagram (FLD)</button>
+          <button data-cmd="tab:histogram">Field Histogram &amp; Statistics</button>
+          <hr>
+          <button data-cmd="openFormulaModal">User-Defined Result Formula…</button>
+          <button data-cmd="saveViewPreset">Save Result View Preset to Catalog</button>
+          <button data-cmd="captureCompare">Pin Current Run to 2-Up Compare</button>
+        </div>
+      </div>
+      <div class="menu-item">
+        <button class="menu-btn" data-menu="window">Window</button>
+        <div class="menu-drop" id="menu-window">
+          <button data-cmd="toggleDockLeft">Toggle Left Dock (Tree &amp; Properties)</button>
+          <button data-cmd="toggleDockRight">Toggle Right Dock (Results)</button>
+          <button data-cmd="toggleDockBottom">Toggle Bottom Dock (Log &amp; Scripting)</button>
+          <button data-cmd="resetLayout">Reset Workspace Layout</button>
+        </div>
+      </div>
+      <div class="menu-item">
+        <button class="menu-btn" data-menu="help">Help</button>
+        <div class="menu-drop" id="menu-help">
+          <button data-cmd="openAbout">Methods &amp; About WebForge…</button>
+          <button data-cmd="showShortcuts">Keyboard Shortcuts</button>
+        </div>
+      </div>
+    </nav>
+
+    <input id="projName" class="projname" value="Untitled project" spellcheck="false" title="Project name">
+
     <div class="actions">
-      <button class="btn" id="btnOpen" title="Open project">Open</button>
-      <button class="btn" id="btnSave" title="Save project">Save</button>
-      <button class="btn primary" id="btnRun">▶ Run</button>
+      <button class="btn compact" id="btnOpen" title="Open project (Ctrl+O)">Open</button>
+      <button class="btn compact" id="btnSave" title="Save project (Ctrl+S)">Save</button>
+      <button class="btn compact" id="btnCheck" title="Model Check (F7)">Check</button>
+      <button class="btn primary compact" id="btnRun" title="Run Simulation (F5)">▶ Run</button>
       <button class="iconbtn only-mobile" id="btnRight" title="Results">▤</button>
-      <button class="iconbtn" id="btnAbout" title="About">?</button>
+      <button class="iconbtn" id="btnAbout" title="About WebForge">?</button>
     </div>
   </header>
 
+  <!-- Ribbon Toolbar -->
+  <section id="ribbon" aria-label="Ribbon toolbar">
+    <div class="ribbon-tabs" id="ribbonTabs">
+      <button class="active" data-rtab="home">Home</button>
+      <button data-rtab="model">Model</button>
+      <button data-rtab="simulation">Simulation</button>
+      <button data-rtab="results">Results</button>
+      <button data-rtab="view">View</button>
+      <button data-rtab="scripting">Scripting</button>
+    </div>
+    <div class="ribbon-panels" id="ribbonPanels">
+      <!-- Home -->
+      <div class="ribbon-pane active" data-rp="home">
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="newProject"><span class="rico">📄</span><span>New</span></button>
+            <button class="rbtn" data-cmd="openProject"><span class="rico">📂</span><span>Open</span></button>
+            <button class="rbtn" data-cmd="saveProject"><span class="rico">💾</span><span>Save</span></button>
+          </div>
+          <div class="rgroup-lbl">Project</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="openProcessCatalog"><span class="rico">⚙</span><span>Process</span></button>
+            <button class="rbtn" data-cmd="openMaterialLib"><span class="rico">🧱</span><span>Material</span></button>
+            <button class="rbtn" data-cmd="openContactModal"><span class="rico">⛭</span><span>Contact &amp; Springs</span></button>
+            <button class="rbtn" data-cmd="addStage"><span class="rico">⛓</span><span>Add Stage</span></button>
+          </div>
+          <div class="rgroup-lbl">Setup</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="modelCheck"><span class="rico">✓</span><span>Model Check</span></button>
+            <button class="rbtn accent" data-cmd="runSim"><span class="rico">▶</span><span>Solve</span></button>
+            <button class="rbtn" data-cmd="runChain"><span class="rico">⏩</span><span>Run Chain</span></button>
+          </div>
+          <div class="rgroup-lbl">Simulation</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="tab:summary"><span class="rico">📊</span><span>Summary</span></button>
+            <button class="rbtn" data-cmd="tab:chart"><span class="rico">📈</span><span>History</span></button>
+            <button class="rbtn" data-cmd="tab:fld"><span class="rico">⌖</span><span>FLD</span></button>
+            <button class="rbtn" data-cmd="exportReport"><span class="rico">📑</span><span>Report</span></button>
+          </div>
+          <div class="rgroup-lbl">Postprocessing</div>
+        </div>
+      </div>
+
+      <!-- Model -->
+      <div class="ribbon-pane" data-rp="model">
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="openProcessCatalog"><span class="rico">⊞</span><span>Process Library</span></button>
+            <button class="rbtn" data-cmd="importCAD"><span class="rico">📦</span><span>Import CAD</span></button>
+            <button class="rbtn" data-cmd="focusTree:workpiece"><span class="rico">⬡</span><span>Workpiece</span></button>
+            <button class="rbtn" data-cmd="focusTree:tooling"><span class="rico">⏏</span><span>Dies / Tooling</span></button>
+          </div>
+          <div class="rgroup-lbl">Components</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="openMaterialLib"><span class="rico">🧬</span><span>Materials &amp; Hill/Barlat</span></button>
+            <button class="rbtn" data-cmd="focusCatalog:machines"><span class="rico">🏭</span><span>Press Catalog</span></button>
+            <button class="rbtn" data-cmd="focusCatalog:friction"><span class="rico">💧</span><span>Lubricants</span></button>
+          </div>
+          <div class="rgroup-lbl">Libraries</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="openContactModal"><span class="rico">⇄</span><span>Contact Table</span></button>
+            <button class="rbtn" data-cmd="openContactModal"><span class="rico">➰</span><span>Die Springs</span></button>
+            <button class="rbtn" data-cmd="spawnSpringback"><span class="rico">↩</span><span>Constrained Springback</span></button>
+          </div>
+          <div class="rgroup-lbl">Interactions &amp; Chains</div>
+        </div>
+      </div>
+
+      <!-- Simulation -->
+      <div class="ribbon-pane" data-rp="simulation">
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="modelCheck"><span class="rico">🛡</span><span>Model Check</span></button>
+            <button class="rbtn accent" data-cmd="runSim"><span class="rico">▶</span><span>Run Active</span></button>
+            <button class="rbtn" data-cmd="runChain"><span class="rico">⏩</span><span>Run Stage Chain</span></button>
+          </div>
+          <div class="rgroup-lbl">Solver Execution</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="openDoE"><span class="rico">🎛</span><span>DoE Sweep</span></button>
+            <button class="rbtn" data-cmd="focusTree:control"><span class="rico">🎚</span><span>Forming Control</span></button>
+          </div>
+          <div class="rgroup-lbl">Optimization &amp; Control</div>
+        </div>
+      </div>
+
+      <!-- Results -->
+      <div class="ribbon-pane" data-rp="results">
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="openLegendModal"><span class="rico">🎨</span><span>Legend Settings</span></button>
+            <button class="rbtn" data-cmd="openFormulaModal"><span class="rico">ƒx</span><span>User Formula</span></button>
+            <button class="rbtn" data-cmd="toggleMinMax"><span class="rico">📍</span><span>Min/Max Pins</span></button>
+          </div>
+          <div class="rgroup-lbl">Contour &amp; Fields</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="cutaway:360"><span class="rico">◯</span><span>360° Full</span></button>
+            <button class="rbtn" data-cmd="cutaway:270"><span class="rico">◔</span><span>270° Cutaway</span></button>
+            <button class="rbtn" data-cmd="cutaway:180"><span class="rico">◐</span><span>180° Half</span></button>
+            <button class="rbtn" data-cmd="toggleClipBar"><span class="rico">✂</span><span>Clip Plane</span></button>
+          </div>
+          <div class="rgroup-lbl">Sectioning</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="tab:histogram"><span class="rico">📶</span><span>Histogram</span></button>
+            <button class="rbtn" data-cmd="saveViewPreset"><span class="rico">⭐</span><span>Save Preset</span></button>
+            <button class="rbtn" data-cmd="captureCompare"><span class="rico">⊟</span><span>Pin Compare</span></button>
+          </div>
+          <div class="rgroup-lbl">Evaluation</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="exportCSV"><span class="rico">🧾</span><span>CSV</span></button>
+            <button class="rbtn" data-cmd="exportUNV"><span class="rico">📐</span><span>UNV</span></button>
+            <button class="rbtn" data-cmd="exportPNG"><span class="rico">📷</span><span>PNG</span></button>
+            <button class="rbtn" data-cmd="exportReport"><span class="rico">📑</span><span>HTML Report</span></button>
+          </div>
+          <div class="rgroup-lbl">Export</div>
+        </div>
+      </div>
+
+      <!-- View -->
+      <div class="ribbon-pane" data-rp="view">
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="view:iso"><span class="rico">◇</span><span>ISO</span></button>
+            <button class="rbtn" data-cmd="view:front"><span class="rico">⬜</span><span>Front</span></button>
+            <button class="rbtn" data-cmd="view:top"><span class="rico">⬇</span><span>Top</span></button>
+            <button class="rbtn" data-cmd="view:right"><span class="rico">➡</span><span>Right</span></button>
+            <button class="rbtn" data-cmd="view:fit"><span class="rico">⤢</span><span>Fit</span></button>
+          </div>
+          <div class="rgroup-lbl">Orientation</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="mode:shaded"><span class="rico">●</span><span>Shaded</span></button>
+            <button class="rbtn" data-cmd="mode:shaded-wire"><span class="rico">◍</span><span>Mesh Edges</span></button>
+            <button class="rbtn" data-cmd="mode:wireframe"><span class="rico">⌗</span><span>Wireframe</span></button>
+            <button class="rbtn" data-cmd="mode:xray"><span class="rico">◎</span><span>X-Ray</span></button>
+          </div>
+          <div class="rgroup-lbl">Display Mode</div>
+        </div>
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="toggleDies"><span class="rico">⛨</span><span>Dies</span></button>
+            <button class="rbtn" data-cmd="toggleGrid"><span class="rico">▦</span><span>Grid</span></button>
+            <button class="rbtn" data-cmd="toggleAxes"><span class="rico">✛</span><span>Axes</span></button>
+            <button class="rbtn" data-cmd="toggleTheme"><span class="rico">◐</span><span>Theme</span></button>
+          </div>
+          <div class="rgroup-lbl">Scene &amp; UI</div>
+        </div>
+      </div>
+
+      <!-- Scripting -->
+      <div class="ribbon-pane" data-rp="scripting">
+        <div class="rgroup">
+          <div class="rgroup-btns">
+            <button class="rbtn" data-cmd="script:batchAll"><span class="rico">📜</span><span>Batch All Processes</span></button>
+            <button class="rbtn" data-cmd="script:frictionSweep"><span class="rico">⚡</span><span>Friction Sweep Macro</span></button>
+            <button class="rbtn" data-cmd="script:autoReport"><span class="rico">🖨</span><span>Auto Postprocess</span></button>
+            <button class="rbtn" data-cmd="openConsole"><span class="rico">&gt;_</span><span>Open Console</span></button>
+          </div>
+          <div class="rgroup-lbl">GUI Automation</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
   <main id="main">
 
+    <!-- Left Dock: Process Tree / Object Catalog + Properties -->
     <aside id="left" class="panel">
-      <div class="panelhead">Process setup <button class="iconbtn only-mobile" id="btnLeftClose">✕</button></div>
-      <div class="panelbody">
+      <div class="panelhead">
+        <span>Model Navigator</span>
+        <div class="head-tools">
+          <button class="tinybtn" id="btnAllParams" title="Show all parameters or filter by selected tree node">All</button>
+          <button class="iconbtn only-mobile" id="btnLeftClose">✕</button>
+        </div>
+      </div>
+
+      <div class="subtabs" id="leftSubTabs">
+        <button class="active" data-ltab="tree">Process Tree</button>
+        <button data-ltab="catalog">Object Catalog</button>
+      </div>
+
+      <div class="left-top" id="leftTreePane">
+        <div id="processTree" class="tree"></div>
+      </div>
+
+      <div class="left-top hidden" id="leftCatalogPane">
+        <div class="cat-filter">
+          <input id="catSearch" type="search" placeholder="Filter catalog…">
+          <select id="catFilterSel">
+            <option value="all">All Objects</option>
+            <option value="processes">Processes (32)</option>
+            <option value="materials">Materials</option>
+            <option value="machines">Presses / Machines</option>
+            <option value="friction">Lubricants / Friction</option>
+            <option value="springs">Die Springs</option>
+            <option value="presets">Saved View Presets</option>
+          </select>
+        </div>
+        <div id="objectCatalog" class="catalog-list"></div>
+      </div>
+
+      <div class="panelhead subhead">
+        <span id="propsTitle">Properties — All Parameters</span>
+        <button class="tinybtn" id="btnProcCatalogInline" title="Browse Process Catalog">Catalog…</button>
+      </div>
+
+      <div class="panelbody" id="leftPropsBody">
         <label class="field">
           <span class="flabel">Process</span>
           <select id="processSel"></select>
@@ -43,68 +377,289 @@
       </div>
     </aside>
 
-    <section id="viewport">
-      <canvas id="gl"></canvas>
-      <div id="hud">
-        <div class="hudtitle" id="hudTitle">—</div>
-        <div class="hudsub" id="hudSub"></div>
+    <!-- Center Viewport Area -->
+    <section id="centerArea">
+      <div class="center-tabs" id="centerTabs">
+        <button class="active" data-ctab="3d">3D Result View</button>
+        <button data-ctab="material">Flow Curve &amp; Anisotropy</button>
+        <button data-ctab="chain">Stage Control Chain</button>
+        <button data-ctab="compare">2-Up Compare</button>
       </div>
-      <div id="legend" style="display:none"><span id="legendMax">—</span><div class="bar"></div><span id="legendMin">—</span><div id="legendName"></div></div>
-      <div id="viewTools">
-        <button data-view="iso" title="Isometric">ISO</button>
-        <button data-view="front" title="Front">FR</button>
-        <button data-view="top" title="Top">TOP</button>
-        <button data-view="right" title="Right">R</button>
-        <button data-view="fit" title="Fit">⤢</button>
+
+      <!-- 3D Viewport -->
+      <div id="viewport">
+        <canvas id="gl"></canvas>
+        <div id="hud">
+          <div class="hudtitle" id="hudTitle">—</div>
+          <div class="hudsub" id="hudSub"></div>
+          <div class="hudminmax hidden" id="minMaxBadge"></div>
+        </div>
+
+        <div id="legend" style="display:none" title="Click for Color Legend Properties">
+          <div class="legendName" id="legendName"></div>
+          <div class="legend-body">
+            <div class="bar"></div>
+            <div id="legendTicks" class="legend-ticks"></div>
+          </div>
+          <div class="legend-minmax">
+            <div>max: <b id="legendMax">—</b></div>
+            <div>min: <b id="legendMin">—</b></div>
+          </div>
+        </div>
+
+        <canvas id="triadCanvas" width="60" height="60" aria-hidden="true"></canvas>
+
+        <div id="clipBar" class="clipbar hidden">
+          <span>Clip:</span>
+          <select id="clipAxisSel">
+            <option value="none">Off</option>
+            <option value="x">X-Plane</option>
+            <option value="y">Y-Plane</option>
+            <option value="z">Z-Plane</option>
+          </select>
+          <input type="range" id="clipPosSlider" min="2" max="98" value="50">
+        </div>
+
+        <div id="viewTools">
+          <div class="viewcube" title="Standard Orientations">
+            <button data-view="iso" title="Isometric">ISO</button>
+            <button data-view="top" title="Top">TOP</button>
+            <button data-view="front" title="Front">FR</button>
+            <button data-view="right" title="Right">R</button>
+          </div>
+          <button data-view="fit" title="Fit to Window">⤢ Fit</button>
+          <button data-vact="wire" title="Cycle Shaded / Mesh / Wireframe">Mesh</button>
+          <button data-vact="cut" title="Cycle 360° / 270° / 180° Cutaway">360°</button>
+          <button data-vact="clip" title="Section Clipping Plane">Clip</button>
+          <button data-vact="dies" title="Toggle Tooling Visibility">Dies</button>
+        </div>
+
+        <div id="playbar" style="display:none">
+          <button class="iconbtn" id="btnStepFirst" title="First frame">|◀</button>
+          <button class="iconbtn" id="btnStepPrev" title="Previous frame">◀</button>
+          <button class="iconbtn" id="btnPlay" title="Play / pause">▶</button>
+          <button class="iconbtn" id="btnStepNext" title="Next frame">▶|</button>
+          <input type="range" id="frameSlider" min="0" max="0" value="0" step="1">
+          <span id="frameInfo">—</span>
+          <label class="field compact">
+            <span class="flabel">Field</span>
+            <select id="fieldSel"></select>
+          </label>
+          <button class="iconbtn" id="btnFormulaQuick" title="User-Defined Result Formula">ƒx</button>
+        </div>
+        <div id="busy" class="hidden"><div class="spinner"></div><span>Solving…</span></div>
       </div>
-      <div id="playbar" style="display:none">
-        <button class="iconbtn" id="btnPlay" title="Play / pause">▶</button>
-        <input type="range" id="frameSlider" min="0" max="0" value="0" step="1">
-        <span id="frameInfo">—</span>
-        <label class="field compact">
-          <span class="flabel">Field</span>
-          <select id="fieldSel"></select>
-        </label>
+
+      <!-- Material & Anisotropy Center View -->
+      <div id="viewMaterial" class="center-subview hidden">
+        <div class="subview-head">
+          <div>
+            <h3 id="matViewTitle">Material Characterization</h3>
+            <p id="matViewSub" class="hint"></p>
+          </div>
+          <div class="subview-actions">
+            <label class="field compact"><span class="flabel">Anisotropy</span>
+              <select id="anisoModelSel">
+                <option value="hill48">Hill 1948</option>
+                <option value="barlat91">Barlat Yld91</option>
+              </select>
+            </label>
+            <button class="btn compact" id="btnOpenMatModal">Edit Material &amp; r-Values…</button>
+          </div>
+        </div>
+        <div class="mat-plots-grid">
+          <div class="plot-card"><canvas id="flowCurveCanvas"></canvas></div>
+          <div class="plot-card"><canvas id="anisoDirCanvas"></canvas></div>
+          <div class="plot-card"><canvas id="yieldLocusCanvas"></canvas></div>
+          <div class="plot-card" id="matPropsCard"></div>
+        </div>
       </div>
-      <div id="busy" class="hidden"><div class="spinner"></div><span>Solving…</span></div>
+
+      <!-- Stage Control Chain Center View -->
+      <div id="viewChain" class="center-subview hidden">
+        <div class="subview-head">
+          <div>
+            <h3>Stage Control — Forming Process Chain</h3>
+            <p class="hint">Chain consecutive forming stages with automatic transfer of accumulated strain, temperature and deformed dimensions.</p>
+          </div>
+          <div class="subview-actions">
+            <button class="btn compact" id="btnChainAdd">+ Add Active Process</button>
+            <button class="btn primary compact" id="btnChainRun">⏩ Run All Stages</button>
+          </div>
+        </div>
+        <div id="chainBody" class="chain-body"></div>
+      </div>
+
+      <!-- 2-Up Compare Center View -->
+      <div id="viewCompare" class="center-subview hidden">
+        <div class="subview-head">
+          <div>
+            <h3>2-Up Variant Comparison</h3>
+            <p class="hint">Pin a baseline simulation run, modify parameters or material, then compare KPIs and snapshots side-by-side.</p>
+          </div>
+          <div class="subview-actions">
+            <button class="btn compact" id="btnPinBaseline">📌 Pin Current as Baseline</button>
+          </div>
+        </div>
+        <div id="compareBody" class="compare-grid"></div>
+      </div>
     </section>
 
+    <!-- Right Dock: Postprocessing & Studies -->
     <aside id="right" class="panel">
-      <div class="panelhead">Results <button class="iconbtn only-mobile" id="btnRightClose">✕</button></div>
+      <div class="panelhead">
+        <span>Results &amp; Postprocessing</span>
+        <button class="iconbtn only-mobile" id="btnRightClose">✕</button>
+      </div>
       <div class="tabs" id="tabs">
         <button data-tab="summary" class="active">Summary</button>
         <button data-tab="chart">Chart</button>
         <button data-tab="fld">FLD</button>
+        <button data-tab="histogram">Histogram</button>
+        <button data-tab="doe">DoE</button>
       </div>
       <div class="panelbody" id="tabBody"></div>
     </aside>
 
   </main>
 
-  <footer id="statusbar"><span id="status">Ready. Choose a process, then press Run.</span></footer>
+  <!-- Bottom Dock: Message Log / Model Check / Automation Console -->
+  <section id="bottomDock" class="bottom-dock collapsed">
+    <div class="bottom-head">
+      <div class="bottom-tabs" id="bottomTabs">
+        <button class="active" data-btab="log">Message Log</button>
+        <button data-btab="check">Model Check</button>
+        <button data-btab="console">Automation Console</button>
+      </div>
+      <div class="bottom-tools">
+        <button class="tinybtn" id="btnClearLog">Clear</button>
+        <button class="tinybtn" id="btnToggleBottom">▲ Expand</button>
+      </div>
+    </div>
+    <div class="bottom-body" id="bottomBody">
+      <div id="bpane-log" class="bpane active"><div id="logHost" class="log-list"></div></div>
+      <div id="bpane-check" class="bpane hidden"><div id="checkHost" class="log-list"></div></div>
+      <div id="bpane-console" class="bpane hidden">
+        <div class="console-wrap">
+          <div id="consoleOut" class="console-out"></div>
+          <div class="console-inrow">
+            <span class="prompt">&gt;</span>
+            <input id="consoleIn" type="text" placeholder="Commands: run() | setParam('friction', 0.25) | setMaterial('42crmo4') | sweep('reduction', 20, 70, 6) | exportCSV()">
+            <button class="btn compact" id="btnConsoleRun">Execute</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Status Bar -->
+  <footer id="statusbar">
+    <span id="status">Ready. Choose a process, then press Run.</span>
+    <span class="status-right">
+      <span id="checkBadge" class="badge ok">Check: OK</span>
+      <span class="unit-badge">SI: mm · kN · MPa · °C</span>
+    </span>
+  </footer>
 </div>
 
+<!-- Process Catalog Modal -->
+<div id="processModal" class="modal hidden">
+  <div class="modalbg"></div>
+  <div class="modalbox wide">
+    <div class="modalhead">
+      <h2>Process Catalog <small>32 Forming, Joining &amp; Tooling Modules</small></h2>
+      <input id="procModalSearch" type="search" placeholder="Search processes…">
+    </div>
+    <div id="procModalGrid" class="proc-grid"></div>
+    <div class="modalactions"><button class="btn" id="btnProcModalClose">Close</button></div>
+  </div>
+</div>
+
+<!-- Material & Anisotropy Modal -->
+<div id="materialModal" class="modal hidden">
+  <div class="modalbg"></div>
+  <div class="modalbox wide">
+    <div class="modalhead">
+      <h2>Material &amp; Anisotropy Library</h2>
+    </div>
+    <div id="matModalBody"></div>
+    <div class="modalactions">
+      <button class="btn" id="btnMatModalClose">Close</button>
+      <button class="btn primary" id="btnMatModalApply">Apply &amp; Run</button>
+    </div>
+  </div>
+</div>
+
+<!-- Contact Table & Die Springs Modal -->
+<div id="contactModal" class="modal hidden">
+  <div class="modalbg"></div>
+  <div class="modalbox wide">
+    <div class="modalhead">
+      <h2>Contact Table &amp; Die Springs</h2>
+    </div>
+    <div id="contactModalBody"></div>
+    <div class="modalactions">
+      <button class="btn" id="btnContactModalClose">Close</button>
+      <button class="btn primary" id="btnContactModalApply">Save &amp; Run Check</button>
+    </div>
+  </div>
+</div>
+
+<!-- Legend & Custom Formula Modal -->
+<div id="legendModal" class="modal hidden">
+  <div class="modalbg"></div>
+  <div class="modalbox">
+    <div class="modalhead">
+      <h2>Legend, Contour &amp; User-Defined Formula</h2>
+    </div>
+    <div id="legendModalBody"></div>
+    <div class="modalactions">
+      <button class="btn" id="btnLegendModalClose">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- About Modal -->
 <div id="aboutModal" class="modal hidden">
   <div class="modalbg"></div>
   <div class="modalbox">
-    <h2>WebForge <small>v0.2.0</small></h2>
-    <p>Independent forming-process estimator for forging and sheet metal. Runs entirely offline in your browser.</p>
-    <p><b>Bulk forming:</b> upsetting, forward extrusion, backward extrusion (hollow cup), closed-die forging with flash.<br>
-    <b>Sheet forming:</b> deep drawing with multi-stage schedule and FLD, air bending with springback, blanking/piercing.</p>
-    <p><b>Method:</b> slab / upper-bound analyses with velocity-field particle tracking for strain, strain-rate and adiabatic temperature. It is <b>not</b> a general-purpose FEM solver and does not use any third-party solver code.</p>
-    <p class="warn">Results are engineering estimates. Verify die loads, stresses, temperatures and tooling against hand calculations and physical trials before production use.</p>
+    <h2>WebForge <small>v0.3.0</small></h2>
+    <p>Independent desktop metal-forming simulation suite. Runs entirely offline with no third-party solver code.</p>
+    <p><b>Bulk forming (14):</b> upsetting, forward extrusion, backward extrusion, closed-die forging, open-die cogging, ring rolling, cross-wedge rolling, rotary/orbital forging, rotary swaging, pilger rolling, bar shearing, flat rolling, wire/rod drawing, cold impact extrusion.<br>
+    <b>Sheet forming (14):</b> deep drawing (multi-stage + FLD), air bending, constrained springback, blanking/piercing, roll forming, tube hydroforming, sheet hydroforming, stretch forming, hemming, flanging, SPIF incremental forming, fine blanking, sheet trimming, rotary tube bending.<br>
+    <b>Assembly &amp; joining (3):</b> resistance spot welding (RSW), self-piercing riveting (SPR), mechanical clinching.<br>
+    <b>Tooling &amp; analysis:</b> shrink-fit die stress, Hill48 (4 input modes) / Barlat91 anisotropy, STL/OBJ CAD import, contact table, die springs, stage chains, DoE sweeps, UNV &amp; HTML report export.</p>
+    <p class="warn">Results are slab / upper-bound / kinematic engineering estimates. Verify die loads, stresses and tooling before production use.</p>
     <p class="muted">Not affiliated with, sponsored by or endorsed by Hexagon, MSC, Autodesk or Simufact. Product and company names are trademarks of their respective owners.</p>
     <div class="modalactions"><button class="btn primary" id="btnAboutClose">Close</button></div>
   </div>
 </div>
 
+<div id="treeContextMenu" class="ctx-menu hidden">
+  <button data-ctx="props">Properties</button>
+  <button data-ctx="rename">Rename Stage…</button>
+  <button data-ctx="dup">Duplicate Stage to Chain</button>
+  <hr>
+  <button data-ctx="modelView">Show Model View (Dies / CAD)</button>
+  <button data-ctx="resultView">Show Result View</button>
+  <button data-ctx="report">Show Engineering Report</button>
+  <hr>
+  <button data-ctx="check">Run Model Check</button>
+  <button data-ctx="run">Run Simulation</button>
+  <button data-ctx="springback">Run Constrained Springback</button>
+</div>
+
 <input type="file" id="fileInput" accept=".json,.forge.json" hidden>
+<input type="file" id="cadInput" accept=".stl,.obj" hidden>
 <div id="toast" class="toast hidden"></div>
 
 <script src="vendor/three.min.js"></script>
 <script src="js/util.js"></script>
 <script src="js/materials.js"></script>
+<script src="js/libraries.js"></script>
 <script src="js/solvers.js"></script>
+<script src="js/solvers-bulk.js"></script>
+<script src="js/solvers-sheet.js"></script>
 <script src="js/view3d.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/ui.js"></script>

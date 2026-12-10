@@ -3,6 +3,7 @@
 
 FS.app = (function () {
   const U = FS.util;
+  const LIB = FS.libraries;
   let project = null;
   let result = null;
   let playing = false;
@@ -19,7 +20,13 @@ FS.app = (function () {
       onProcessChange: () => { stopPlay(); FS.ui.setStatus('Process changed — press Run.'); },
       onMaterialChange: () => { stopPlay(); FS.ui.setStatus('Material changed — press Run.'); },
       onExportCSV: exportCSV,
+      onExportUNV: exportUNV,
+      onExportReport: exportReport,
       onSnapshot: snapshot,
+      onRunRequest: run,
+      onOpenRequest: openProject,
+      onSaveRequest: save,
+      onStopPlay: stopPlay,
     });
 
     FS.ui.onRun(run);
@@ -29,6 +36,7 @@ FS.app = (function () {
     FS.ui.onSave(save);
     FS.ui.onOpen(openProject);
     $('fileInput').addEventListener('change', openFile);
+    if ($('cadInput')) $('cadInput').addEventListener('change', openCADFile);
 
     // Drop a .forge.json on the window to open it (desktop shell only).
     if (isDesktop && TAURI.event && TAURI.event.listen) {
@@ -47,30 +55,55 @@ FS.app = (function () {
 
     $('viewTools').addEventListener('click', (e) => {
       const b = e.target.closest('button');
-      if (b) FS.view.setView(b.dataset.view);
+      if (b && b.dataset.view) FS.view.setView(b.dataset.view);
     });
 
     $('btnPlay').addEventListener('click', togglePlay);
+    if ($('btnStepFirst')) $('btnStepFirst').addEventListener('click', () => { stopPlay(); showFrame(0); });
+    if ($('btnStepPrev')) $('btnStepPrev').addEventListener('click', () => { stopPlay(); showFrame(Math.max(0, FS.view.getCurrentFrame() - 1)); });
+    if ($('btnStepNext')) $('btnStepNext').addEventListener('click', () => {
+      stopPlay();
+      const max = Math.max(0, FS.view.getFrameCount() - 1);
+      showFrame(Math.min(max, FS.view.getCurrentFrame() + 1));
+    });
 
     window.addEventListener('resize', () => {
       const t = $('tab-chart');
-      if (t && !t.classList.contains('hidden') && result && result.chart) FS.charts.drawLine($('chartCanvas'), result.chart, FS.view.getCurrentFrame());
+      if (t && !t.classList.contains('hidden') && result && result.chart) {
+        FS.charts.drawLine($('chartCanvas'), result.chart, FS.view.getCurrentFrame());
+      }
     });
 
     document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); openProject(); return; }
+      if (e.key === 'F5') { e.preventDefault(); run(); return; }
+      if (e.key === 'F7') {
+        e.preventDefault();
+        const p = FS.ui.readParams();
+        const ex = FS.ui.getProjectExtras();
+        FS.ui.renderModelCheck(LIB.runModelCheck(p.process, p.params, p.material, ex.contactTable, ex.springs));
+        return;
+      }
       if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
     });
 
+    renderRecentList();
     FS.ui.setStatus('Ready. Choose a process and press Run.');
     setTimeout(run, 120);
   }
 
   function run() {
     const p = FS.ui.readParams();
+    const extras = FS.ui.getProjectExtras();
+    const chk = LIB.runModelCheck(p.process, p.params, p.material, extras.contactTable, extras.springs);
+    FS.ui.renderModelCheck(chk);
+
     stopPlay();
     FS.ui.setBusy(true);
     FS.ui.setStatus('Solving ' + FS.processes[p.process].short + '…');
+    FS.ui.log('info', `Starting ${FS.processes[p.process].label} (${p.material.name})…`);
     setTimeout(() => {
       try {
         const t0 = performance.now();
@@ -78,20 +111,26 @@ FS.app = (function () {
         const ms = performance.now() - t0;
         result = res;
         project = {
-          format: 'webforge-project', version: 1,
+          format: 'webforge-project', version: 2,
           name: FS.ui.getProjectName(),
           process: p.process, params: p.params,
           materialKey: p.materialKey, material: p.material,
+          contactTable: extras.contactTable,
+          springs: extras.springs,
+          stageChain: extras.stageChain,
         };
         FS.view.setResult(res);
         FS.ui.showResult(res);
-        FS.ui.setStatus(`Solved in ${U.fmt(ms, 0)} ms · ${res.frames ? res.frames.length + ' frames' : 'static result'} · field: ${res.fieldDefs[0].label}`);
+        const msg = `Solved in ${U.fmt(ms, 0)} ms · ${res.frames ? res.frames.length + ' frames' : 'static result'} · field: ${res.fieldDefs[0].label}`;
+        FS.ui.setStatus(msg);
+        FS.ui.log('ok', msg);
         $('hudTitle').textContent = res.title;
-        $('hudSub').textContent = p.material.name + ' · ' + (res.family === 'sheet' ? 'sheet' : 'bulk') + ' forming';
+        $('hudSub').textContent = p.material.name + ' · ' + (res.family || 'bulk');
         FS.ui.toast('Simulation complete');
         if (res.frames && res.frames.length) { showFrame(0); startPlay(); }
       } catch (err) {
         console.error(err);
+        FS.ui.log('err', 'Solve failed: ' + err.message);
         FS.ui.toast('Run failed: ' + err.message);
         FS.ui.setStatus('Run failed: ' + err.message);
       } finally {
@@ -128,13 +167,36 @@ FS.app = (function () {
     if (playing) stopPlay(); else startPlay();
   }
 
+  /* ---------------- recent projects ---------------- */
+  function recordRecent(name) {
+    try {
+      const raw = localStorage.getItem('wf_recent_projects');
+      const list = raw ? JSON.parse(raw) : [];
+      const next = [name].concat(list.filter((x) => x !== name)).slice(0, 5);
+      localStorage.setItem('wf_recent_projects', JSON.stringify(next));
+      renderRecentList();
+    } catch (e) { /* ignore */ }
+  }
+
+  function renderRecentList() {
+    const host = $('recentList');
+    if (!host) return;
+    try {
+      const raw = localStorage.getItem('wf_recent_projects');
+      const list = raw ? JSON.parse(raw) : [];
+      host.innerHTML = list.length
+        ? list.map((n) => `<button type="button" disabled>${String(n).replace(/</g, '&lt;')}</button>`).join('')
+        : '<button type="button" disabled>(No recent files)</button>';
+    } catch (e) {
+      host.innerHTML = '<button type="button" disabled>(No recent files)</button>';
+    }
+  }
+
   /* ---------------- save / open / export ---------------- */
   function slug(s) {
     return String(s || 'webforge').replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'webforge';
   }
 
-  // Native save dialog + Rust file write when running inside the Tauri shell.
-  // Dialog commands are called through IPC so no plugin JS bundle is needed.
   function dialogSave(defaultPath, filters) {
     return invoke('plugin:dialog|save', { options: { defaultPath, filters } });
   }
@@ -154,8 +216,13 @@ FS.app = (function () {
   function save() {
     if (!project) { FS.ui.toast('Run a simulation first'); return; }
     project.name = FS.ui.getProjectName();
+    const extras = FS.ui.getProjectExtras();
+    project.contactTable = extras.contactTable;
+    project.springs = extras.springs;
+    project.stageChain = extras.stageChain;
     const text = JSON.stringify(project, null, 2);
     const fileName = slug(project.name) + '.forge.json';
+    recordRecent(fileName);
     if (isDesktop) {
       desktopSave(fileName, text, [{ name: 'WebForge project', extensions: ['json'] }])
         .then((ok) => { if (ok) FS.ui.toast('Project saved'); })
@@ -170,6 +237,7 @@ FS.app = (function () {
     try {
       const p = JSON.parse(text);
       FS.ui.applyProject(p);
+      recordRecent(p.name || 'Loaded project');
       FS.ui.setStatus('Project loaded — running…');
       run();
       return true;
@@ -195,14 +263,32 @@ FS.app = (function () {
     reader.readAsText(f);
   }
 
-  function saveCSV(fileName, text) {
+  function openCADFile(e) {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const cad = LIB.parseCAD(f.name, reader.result);
+        FS.view.setImportedCAD(cad);
+        FS.ui.setImportedCAD(cad);
+        FS.ui.toast(`Imported ${f.name} (${cad.triangles} triangles)`);
+      } catch (err) {
+        FS.ui.toast('CAD import failed: ' + err.message);
+      }
+      e.target.value = '';
+    };
+    reader.readAsArrayBuffer(f);
+  }
+
+  function saveTextExport(fileName, text, filterName, ext, mime, toastMsg) {
     if (isDesktop) {
-      desktopSave(fileName, text, [{ name: 'CSV', extensions: ['csv'] }])
-        .then((ok) => { if (ok) FS.ui.toast('CSV exported'); })
-        .catch((err) => FS.ui.toast('CSV export failed: ' + err));
+      desktopSave(fileName, text, [{ name: filterName, extensions: [ext] }])
+        .then((ok) => { if (ok) FS.ui.toast(toastMsg); })
+        .catch((err) => FS.ui.toast('Export failed: ' + err));
     } else {
-      U.download(fileName, text, 'text/csv');
-      FS.ui.toast('CSV exported');
+      U.download(fileName, text, mime);
+      FS.ui.toast(toastMsg);
     }
   }
 
@@ -241,7 +327,22 @@ FS.app = (function () {
       text = 'quantity,value\n' + res.summary.map((r) => `"${r.k}","${String(r.v).replace(/"/g, '')}"`).join('\n');
       fileName = name + '-summary.csv';
     }
-    saveCSV(fileName, text);
+    saveTextExport(fileName, text, 'CSV', 'csv', 'text/csv', 'CSV exported');
+  }
+
+  function exportUNV(res) {
+    const name = slug(FS.ui.getProjectName());
+    const text = LIB.exportUNV(res, FS.view.getCurrentField(), FS.ui.getProjectName());
+    saveTextExport(name + '-results.unv', text, 'Universal File (UNV)', 'unv', 'text/plain', 'UNV exported');
+  }
+
+  function exportReport(res) {
+    const name = slug(FS.ui.getProjectName());
+    const p = FS.ui.readParams();
+    const ex = FS.ui.getProjectExtras();
+    const chk = LIB.runModelCheck(p.process, p.params, p.material, ex.contactTable, ex.springs);
+    const html = LIB.exportReportHTML(project || { name: FS.ui.getProjectName(), params: p.params, material: p.material }, res, chk);
+    saveTextExport(name + '-report.html', html, 'HTML Report', 'html', 'text/html', 'HTML Report exported');
   }
 
   function snapshot() {
