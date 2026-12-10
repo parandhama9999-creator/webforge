@@ -33,6 +33,9 @@ FS.view = (function () {
   let clipPlane = null;
   let lastMinMax = null;
   let cadMesh = null;
+  let refineMesh = null;
+  let sheetSideMode = false;
+  let sheetEdgeAngle = 40;
 
   const cam = { theta: 0.85, phi: 1.05, radius: 200, target: new THREE.Vector3(0, 0, 0) };
   const pointers = new Map();
@@ -1028,6 +1031,50 @@ FS.view = (function () {
     if (preset.currentFrame != null && result && result.frames) showFrame(preset.currentFrame);
   }
 
+  function applySheetSideColors() {
+    if (!meshGeo || !meshGeo.attributes || !meshGeo.attributes.normal || !meshGeo.attributes.color) return;
+    const norm = meshGeo.attributes.normal.array;
+    const col = meshGeo.attributes.color.array;
+    const thr = Math.cos(U.deg(90 - U.clamp(sheetEdgeAngle, 5, 85)));
+    for (let i = 0; i < norm.length; i += 3) {
+      const ny = norm[i + 1];
+      if (ny > thr) { col[i] = 0.52; col[i + 1] = 0.66; col[i + 2] = 0.28; }       // Top (olive green)
+      else if (ny < -thr) { col[i] = 0.54; col[i + 1] = 0.34; col[i + 2] = 0.65; } // Bottom (purple)
+      else { col[i] = 0.42; col[i + 1] = 0.44; col[i + 2] = 0.47; }                // Side (gray)
+    }
+    meshGeo.attributes.color.needsUpdate = true;
+  }
+
+  function setSheetmesherPreview(enabled, edgeAngleDeg) {
+    sheetSideMode = !!enabled;
+    if (edgeAngleDeg != null) sheetEdgeAngle = +edgeAngleDeg || 40;
+    if (sheetSideMode) { applySheetSideColors(); requestRender(); }
+    else if (fieldKey) setField(fieldKey);
+  }
+
+  function setRefinementBox(mode, size) {
+    if (refineMesh) {
+      scene.remove(refineMesh);
+      if (refineMesh.geometry) refineMesh.geometry.dispose();
+      if (refineMesh.material) refineMesh.material.dispose();
+      refineMesh = null;
+    }
+    if (!mode || mode === 'None' || !THREE.LineSegments || !THREE.WireframeGeometry) { requestRender(); return; }
+    const s = Math.max(5, +size || 30);
+    const baseGeo = mode === 'Cylindrical' && THREE.CylinderGeometry
+      ? new THREE.CylinderGeometry(s * 0.6, s * 0.6, s, 24, 1, false)
+      : (THREE.BoxGeometry ? new THREE.BoxGeometry(s, s, s) : null);
+    if (!baseGeo) return;
+    refineMesh = new THREE.LineSegments(
+      new THREE.WireframeGeometry(baseGeo),
+      new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.85 })
+    );
+    baseGeo.dispose();
+    refineMesh.position.y = s * 0.5;
+    scene.add(refineMesh);
+    requestRender();
+  }
+
   function getFrameCount() { return result && result.frames ? result.frames.length : 0; }
   function getCurrentFrame() { return currentFrame; }
   function getCurrentField() { return fieldKey; }
@@ -1047,7 +1094,7 @@ FS.view = (function () {
     setDisplayMode, setCutaway, setClip,
     setShowDies, setShowGrid, setShowAxes, setShowMinMax,
     setColormap, setDiscrete, setDistribution, setNumFormat, setDecimals, setSwapColors, setRangeOverride,
-    setImportedCAD, clearImportedCAD,
+    setImportedCAD, clearImportedCAD, setSheetmesherPreview, setRefinementBox,
     getViewSettings, applyViewSettings,
     fitCamera, screenshot, resize,
   };

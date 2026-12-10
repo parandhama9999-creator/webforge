@@ -17,6 +17,13 @@ FS.ui = (function () {
   let importedCAD = null;
   let wpConstraint = 'XYZ-constraint (3-Point)';
   let refineBoxMode = 'None';
+  let refineBoxSize = 30;
+  let sheetSideMode = false;
+  let sheetEdgeAngle = 40;
+  let mesherType = 'AdvancingFrontQuad';
+  let emState = { mode: 'Constant', current: 9.5, efficiency: 0.92, table: [[0, 9.5], [240, 9.5]] };
+  let icState = { preStrain: 0.0, relDensity: 1.0, dieTemp: 20 };
+  let tileMode = 'single';
   let contactTable = [];
   let activeSprings = [];
   let savedPresets = [];
@@ -403,6 +410,26 @@ FS.ui = (function () {
         items.push({ kind: 'spring', key: sp.key, title: sp.name, sub: `${sp.preload} kN preload · ${sp.stiffness} N/mm`, tag: 'Spring' });
       });
     }
+    if (cat === 'all' || cat === 'em') {
+      LIB.electromagnetics.forEach((em) => {
+        items.push({ kind: 'em', key: em.key, title: em.name, sub: `${em.mode} · η=${em.efficiency}`, tag: 'EM' });
+      });
+    }
+    if (cat === 'all' || cat === 'ic') {
+      LIB.initialConditions.forEach((ic) => {
+        items.push({ kind: 'ic', key: ic.key, title: ic.name, sub: ic.desc, tag: 'IC' });
+      });
+    }
+    if (cat === 'all' || cat === 'thermal') {
+      LIB.thermalPresets.forEach((th) => {
+        items.push({ kind: 'thermal', key: th.key, title: th.name, sub: `${th.temp} °C`, tag: 'Temp' });
+      });
+    }
+    if (cat === 'all' || cat === 'geometry') {
+      LIB.geometryPresets.forEach((gp) => {
+        items.push({ kind: 'geometry', key: gp.key, title: gp.name, sub: 'Workpiece preset', tag: 'Geom' });
+      });
+    }
     if (cat === 'all' || cat === 'presets') {
       savedPresets.forEach((pr, i) => {
         items.push({ kind: 'preset', key: String(i), title: pr.name, sub: `${pr.settings.fieldKey || 'field'} · ${pr.settings.colormap}`, tag: 'View' });
@@ -410,7 +437,7 @@ FS.ui = (function () {
     }
 
     const filtered = q ? items.filter((it) => (it.title + ' ' + it.sub + ' ' + it.tag).toLowerCase().includes(q)) : items;
-    host.innerHTML = filtered.slice(0, 80).map((it) => `
+    host.innerHTML = filtered.slice(0, 100).map((it) => `
       <div class="cat-item" draggable="true" data-ckind="${it.kind}" data-ckey="${esc(it.key)}" title="Click or drag onto Process Tree / Viewport">
         <div><b>${esc(it.title)}</b><small>${esc(it.sub)}</small></div>
         <span class="cat-tag">${esc(it.tag)}</span>
@@ -454,6 +481,42 @@ FS.ui = (function () {
         renderProcessTree();
         log('info', `Added 2× ${sp.name} to tooling.`);
         toast('Added ' + sp.name);
+      }
+    } else if (kind === 'em') {
+      const em = LIB.electromagnetics.find((x) => x.key === key);
+      if (em) {
+        emState = Object.assign({}, em);
+        if ($('p_current')) $('p_current').value = em.current;
+        log('info', `Applied ElectroMagnetic: ${em.name} (η=${em.efficiency}).`);
+        toast('ElectroMagnetic: ' + em.name);
+      }
+    } else if (kind === 'ic') {
+      const ic = LIB.initialConditions.find((x) => x.key === key);
+      if (ic) {
+        icState.preStrain = ic.preStrain;
+        icState.relDensity = ic.relDensity;
+        if ($('p_epsPre')) $('p_epsPre').value = ic.preStrain;
+        log('info', `Applied InitialConditions: ${ic.name}.`);
+        toast('Initial conditions: ' + ic.name);
+      }
+    } else if (kind === 'thermal') {
+      const th = LIB.thermalPresets.find((x) => x.key === key);
+      if (th) {
+        if (th.kind === 'tempDie') icState.dieTemp = th.temp;
+        else if ($('p_temp')) $('p_temp').value = th.temp;
+        renderProcessTree();
+        log('info', `Applied thermal object: ${th.name}.`);
+        toast(th.name);
+      }
+    } else if (kind === 'geometry') {
+      const gp = LIB.geometryPresets.find((x) => x.key === key);
+      if (gp) {
+        if (gp.d0 && $('p_d0')) $('p_d0').value = gp.d0;
+        if (gp.h0 && $('p_h0')) $('p_h0').value = gp.h0;
+        if (gp.dia && $('p_dia')) $('p_dia').value = gp.dia;
+        if (gp.t0 && $('p_t0')) $('p_t0').value = gp.t0;
+        renderProcessTree();
+        toast('Geometry: ' + gp.name);
       }
     } else if (kind === 'preset') {
       const pr = savedPresets[parseInt(key, 10)];
@@ -813,7 +876,9 @@ FS.ui = (function () {
     const card = $('matPropsCard');
     if (card) {
       const h = FS.materials.hill48Params(mat);
-      card.innerHTML = `<div class="sectiontitle">Mechanical &amp; Thermal Datasheet</div>
+      const comp = FS.materials.composition ? FS.materials.composition(mat) : {};
+      const compStr = Object.entries(comp).map(([k, v]) => `${k} ${v}%`).join(' · ');
+      card.innerHTML = `<div class="sectiontitle">Mechanical, Thermal &amp; Chemical Datasheet</div>
         <div class="sumgrid">
           <div class="k">Density ρ</div><div class="v">${mat.rho} kg/m³</div>
           <div class="k">Specific heat cp</div><div class="v">${mat.cp} J/kg·K</div>
@@ -822,6 +887,7 @@ FS.ui = (function () {
           <div class="k">r₀ / r₄₅ / r₉₀</div><div class="v">${U.fmt(h.r0, 2)} / ${U.fmt(h.r45, 2)} / ${U.fmt(h.r90, 2)}</div>
           <div class="k">Hill48 F / G / H / N</div><div class="v">${U.fmt(h.F, 2)} / ${U.fmt(h.G, 2)} / ${U.fmt(h.H, 2)} / ${U.fmt(h.N, 2)}</div>
           <div class="k">Coating / Resistance</div><div class="v">${esc(mat.coating || 'Uncoated (Standard)')}</div>
+          <div class="k">Composition</div><div class="v">${esc(compStr)}</div>
         </div>`;
     }
   }
@@ -1184,6 +1250,16 @@ FS.ui = (function () {
       case 'importCAD': $('cadInput') && $('cadInput').click(); break;
       case 'exportCSV': result && opts.onExportCSV && opts.onExportCSV(result); break;
       case 'exportUNV': result && opts.onExportUNV && opts.onExportUNV(result); break;
+      case 'exportDeck': {
+        const p = readParams();
+        const deck = LIB.exportSolverDeck(getProjectName(), p.process, p.params, p.material, contactTable, activeSprings, {
+          preStrain: icState.preStrain, relDensity: icState.relDensity, dieTemp: icState.dieTemp,
+          mesher: mesherType, edgeAngle: sheetEdgeAngle, refineBox: refineBoxMode,
+        });
+        U.download(getProjectName().replace(/\s+/g, '-') + '.dat', deck, 'text/plain');
+        toast('Exported solver deck (.dat)');
+        break;
+      }
       case 'exportPNG': opts.onSnapshot && opts.onSnapshot(); break;
       case 'exportReport': result && opts.onExportReport && opts.onExportReport(result); break;
       case 'resetDefaults': loadProcess(procKey); toast('Reset defaults'); break;
@@ -1203,6 +1279,11 @@ FS.ui = (function () {
       case 'openProcessCatalog': openProcessCatalog(); break;
       case 'openMaterialLib': openMaterialModal(); break;
       case 'openContactModal': openContactModal(); break;
+      case 'openGeomModal': openGeomModal(); break;
+      case 'openEmModal': openEmModal(); break;
+      case 'tile:single': setTileMode('single'); break;
+      case 'tile:split': setTileMode('split'); break;
+      case 'tile:grid': setTileMode('grid'); break;
       case 'addStage': addCurrentStage(); switchCenterTab('chain'); break;
       case 'spawnSpringback':
         if (result) {
@@ -1294,7 +1375,90 @@ FS.ui = (function () {
     } else if (fn === 'runChain') { runStageChain(); print('Chain solved.'); }
     else if (fn === 'exportCSV') { result && opts.onExportCSV && opts.onExportCSV(result); print('Exported CSV.'); }
     else if (fn === 'exportUNV') { result && opts.onExportUNV && opts.onExportUNV(result); print('Exported UNV.'); }
+    else if (fn === 'exportDeck') { dispatchCommand('exportDeck'); print('Exported .dat solver deck.'); }
+    else if (fn === 'postProcessAll') { runStageChain(); dispatchCommand('exportReport'); print('Post-processed all stages.'); }
     else print('Unknown command: ' + fn);
+  }
+
+  function setTileMode(mode) {
+    tileMode = mode || 'single';
+    const mdi = $('mdiContainer');
+    if (mdi) {
+      mdi.classList.toggle('tile-split', tileMode === 'split');
+      mdi.classList.toggle('tile-grid', tileMode === 'grid');
+    }
+    document.querySelectorAll('#centerTabs [data-tile]').forEach((b) => b.classList.toggle('active', b.dataset.tile === tileMode));
+    if (tileMode !== 'single') {
+      renderMaterialSubview();
+      renderChainSubview();
+      renderCompareSubview();
+    }
+    FS.view.resize();
+  }
+
+  function openGeomModal() {
+    const o = FS.view.getOptions();
+    $('geomModalBody').innerHTML = `
+      <div class="inline2">
+        <label class="field"><span class="flabel">Meshing algorithm</span>
+          <select id="gm_mesher">
+            <option value="AdvancingFrontQuad" ${mesherType === 'AdvancingFrontQuad' ? 'selected' : ''}>Advancing Front Quad (2D)</option>
+            <option value="Sheetmesher" ${mesherType === 'Sheetmesher' ? 'selected' : ''}>Sheetmesher (Top/Side/Bottom)</option>
+            <option value="Hexahedral" ${mesherType === 'Hexahedral' ? 'selected' : ''}>Hexahedral Overlay (3D)</option>
+            <option value="Tetrahedral" ${mesherType === 'Tetrahedral' ? 'selected' : ''}>Tetrahedral (3D)</option>
+          </select>
+        </label>
+        <label class="field"><span class="flabel">Expand 3D sector</span>
+          <select id="gm_sector">
+            <option value="360" ${o.cutawayDeg === 360 ? 'selected' : ''}>360° Full revolution</option>
+            <option value="270" ${o.cutawayDeg === 270 ? 'selected' : ''}>270° Cutaway</option>
+            <option value="180" ${o.cutawayDeg === 180 ? 'selected' : ''}>180° Half symmetry</option>
+          </select>
+        </label>
+      </div>
+      <div class="sectiontitle">Sheetmesher Surface Sides (Top / Side / Bottom)</div>
+      <div class="inline2">
+        <label class="field"><span class="flabel">Edge angle threshold (°)</span><input id="gm_edge" type="number" min="5" max="85" value="${sheetEdgeAngle}"></label>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:14px"><input id="gm_side_on" type="checkbox" ${sheetSideMode ? 'checked' : ''}> Show Top/Side/Bottom side detection</label>
+      </div>
+      <div class="sectiontitle">Mesh Refinement Box</div>
+      <div class="inline2">
+        <label class="field"><span class="flabel">Refinement box type</span>
+          <select id="gm_ref_type">
+            <option value="None" ${refineBoxMode === 'None' ? 'selected' : ''}>None</option>
+            <option value="Cartesian" ${refineBoxMode === 'Cartesian' ? 'selected' : ''}>RefinementBoxCartesian</option>
+            <option value="Cylindrical" ${refineBoxMode === 'Cylindrical' ? 'selected' : ''}>RefinementBoxCylindrical</option>
+          </select>
+        </label>
+        <label class="field"><span class="flabel">Box size (mm)</span><input id="gm_ref_sz" type="number" min="5" max="500" value="${refineBoxSize}"></label>
+      </div>
+      <div class="sectiontitle">Scale / Enlarge Active Dimensions</div>
+      <label class="field"><span class="flabel">Scale factor (1.0 = unchanged)</span><input id="gm_scale" type="number" step="0.05" min="0.1" max="10" value="1.0"></label>`;
+    $('geomModal').classList.remove('hidden');
+  }
+
+  function openEmModal() {
+    const tblStr = (emState.table || []).map((r) => `${r[0]},${r[1]}`).join('; ');
+    $('emModalBody').innerHTML = `
+      <div class="sectiontitle">ElectroMagnetic (Resistance Welding)</div>
+      <div class="inline2">
+        <label class="field"><span class="flabel">Current source mode</span>
+          <select id="em_mode">
+            <option value="Constant" ${emState.mode === 'Constant' ? 'selected' : ''}>Constant</option>
+            <option value="Table" ${emState.mode === 'Table' ? 'selected' : ''}>Table (time–current)</option>
+          </select>
+        </label>
+        <label class="field"><span class="flabel">Process efficiency (0–1)</span><input id="em_eff" type="number" step="0.02" min="0.1" max="1" value="${emState.efficiency}"></label>
+      </div>
+      <label class="field"><span class="flabel">Constant current (kA)</span><input id="em_cur" type="number" step="0.5" min="1" max="40" value="${emState.current}"></label>
+      <label class="field"><span class="flabel">Time–Current table (ms,kA; …)</span><input id="em_tbl" type="text" value="${esc(tblStr)}"></label>
+      <div class="sectiontitle">Initial Conditions &amp; Die Thermal</div>
+      <div class="inline2">
+        <label class="field"><span class="flabel">Initial pre-strain ε₀</span><input id="ic_eps" type="number" step="0.02" min="0" max="2" value="${icState.preStrain}"></label>
+        <label class="field"><span class="flabel">Relative density (0.5–1.0)</span><input id="ic_rho" type="number" step="0.02" min="0.5" max="1" value="${icState.relDensity}"></label>
+      </div>
+      <label class="field"><span class="flabel">Die / tool temperature (°C)</span><input id="ic_tdie" type="number" step="10" min="0" max="800" value="${icState.dieTemp}"></label>`;
+    $('emModal').classList.remove('hidden');
   }
 
   /* ---------------- UI Event Wiring ---------------- */
@@ -1337,6 +1501,8 @@ FS.ui = (function () {
           const next = typeof prompt === 'function' ? prompt('Stage name:', stageLabel) : stageLabel;
           if (next) { stageLabel = next; renderProcessTree(); }
         } else if (c === 'dup') { dispatchCommand('addStage'); }
+        else if (c === 'geom') { openGeomModal(); }
+        else if (c === 'em') { openEmModal(); }
         else if (c === 'modelView') { switchCenterTab('3d'); FS.view.setDisplayMode('shaded-wire'); FS.view.setShowDies(true); }
         else if (c === 'resultView') { switchCenterTab('3d'); FS.view.setDisplayMode('shaded'); }
         else if (c === 'report') { dispatchCommand('exportReport'); }
@@ -1382,8 +1548,10 @@ FS.ui = (function () {
 
   function bindCenterTabs() {
     $('centerTabs').addEventListener('click', (e) => {
-      const b = e.target.closest('button');
-      if (b) switchCenterTab(b.dataset.ctab);
+      const tb = e.target.closest('[data-tile]');
+      if (tb) { setTileMode(tb.dataset.tile); return; }
+      const b = e.target.closest('button[data-ctab]');
+      if (b) { setTileMode('single'); switchCenterTab(b.dataset.ctab); }
     });
     const am = $('anisoModelSel');
     if (am) am.addEventListener('change', () => {
@@ -1568,6 +1736,44 @@ FS.ui = (function () {
     });
 
     $('btnLegendModalClose').addEventListener('click', () => $('legendModal').classList.add('hidden'));
+
+    if ($('btnGeomModalClose')) $('btnGeomModalClose').addEventListener('click', () => $('geomModal').classList.add('hidden'));
+    if ($('btnGeomModalApply')) $('btnGeomModalApply').addEventListener('click', () => {
+      mesherType = $('gm_mesher').value;
+      const sector = parseInt($('gm_sector').value, 10) || 360;
+      FS.view.setCutaway(sector);
+      sheetEdgeAngle = parseFloat($('gm_edge').value) || 40;
+      sheetSideMode = $('gm_side_on').checked;
+      FS.view.setSheetmesherPreview(sheetSideMode, sheetEdgeAngle);
+      refineBoxMode = $('gm_ref_type').value;
+      refineBoxSize = parseFloat($('gm_ref_sz').value) || 30;
+      FS.view.setRefinementBox(refineBoxMode, refineBoxSize);
+      const scale = parseFloat($('gm_scale').value) || 1;
+      if (Math.abs(scale - 1) > 1e-4) {
+        ['d0', 'h0', 'd1', 'dia', 'w', 'h', 't0', 'billet', 'cupD', 'cupH'].forEach((k) => {
+          const el = $('p_' + k);
+          if (el) el.value = U.fmt((parseFloat(el.value) || 0) * scale, 2);
+        });
+      }
+      $('geomModal').classList.add('hidden');
+      renderProcessTree();
+      toast('Updated geometry & mesh settings');
+    });
+
+    if ($('btnEmModalClose')) $('btnEmModalClose').addEventListener('click', () => $('emModal').classList.add('hidden'));
+    if ($('btnEmModalApply')) $('btnEmModalApply').addEventListener('click', () => {
+      emState.mode = $('em_mode').value;
+      emState.efficiency = U.clamp(parseFloat($('em_eff').value) || 0.9, 0.1, 1);
+      emState.current = parseFloat($('em_cur').value) || 9.5;
+      if ($('p_current')) $('p_current').value = emState.current;
+      icState.preStrain = parseFloat($('ic_eps').value) || 0;
+      icState.relDensity = U.clamp(parseFloat($('ic_rho').value) || 1, 0.5, 1);
+      icState.dieTemp = parseFloat($('ic_tdie').value) || 20;
+      if ($('p_epsPre')) $('p_epsPre').value = icState.preStrain;
+      $('emModal').classList.add('hidden');
+      renderProcessTree();
+      toast('Saved ElectroMagnetic & Initial Conditions');
+    });
   }
 
   function bindMobile() {

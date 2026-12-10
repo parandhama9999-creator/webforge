@@ -35,6 +35,7 @@
           <hr>
           <button data-cmd="exportCSV">Export CSV Data…</button>
           <button data-cmd="exportUNV">Export UNV Mesh/Field…</button>
+          <button data-cmd="exportDeck">Export Solver Input Deck (.dat)…</button>
           <button data-cmd="exportPNG">Export Viewport PNG…</button>
           <button data-cmd="exportReport">Export HTML Engineering Report…</button>
           <hr>
@@ -77,8 +78,10 @@
         <button class="menu-btn" data-menu="model">Model</button>
         <div class="menu-drop" id="menu-model">
           <button data-cmd="openProcessCatalog">Process Catalog (32 Processes)…</button>
-          <button data-cmd="openMaterialLib">Material &amp; Anisotropy Library…</button>
+          <button data-cmd="openMaterialLib">Material, Composition &amp; Anisotropy…</button>
           <button data-cmd="openContactModal">Contact Table &amp; Die Springs…</button>
+          <button data-cmd="openGeomModal">Modify Geometry, Sheetmesher &amp; Refinement…</button>
+          <button data-cmd="openEmModal">Electromagnetic &amp; Initial Conditions…</button>
           <hr>
           <button data-cmd="addStage">Add Current Process to Stage Chain</button>
           <button data-cmd="spawnSpringback">Chain Constrained Springback from Result</button>
@@ -111,6 +114,10 @@
       <div class="menu-item">
         <button class="menu-btn" data-menu="window">Window</button>
         <div class="menu-drop" id="menu-window">
+          <button data-cmd="tile:single">Tile Mode: Single Maximized</button>
+          <button data-cmd="tile:split">Tile Mode: Vertical Split (3D + Results)</button>
+          <button data-cmd="tile:grid">Tile Mode: 2×2 Engineering Grid</button>
+          <hr>
           <button data-cmd="toggleDockLeft">Toggle Left Dock (Tree &amp; Properties)</button>
           <button data-cmd="toggleDockRight">Toggle Right Dock (Results)</button>
           <button data-cmd="toggleDockBottom">Toggle Bottom Dock (Log &amp; Scripting)</button>
@@ -209,7 +216,8 @@
         <div class="rgroup">
           <div class="rgroup-btns">
             <button class="rbtn" data-cmd="openContactModal"><span class="rico">⇄</span><span>Contact Table</span></button>
-            <button class="rbtn" data-cmd="openContactModal"><span class="rico">➰</span><span>Die Springs</span></button>
+            <button class="rbtn" data-cmd="openGeomModal"><span class="rico">◩</span><span>Sheetmesher / Refine</span></button>
+            <button class="rbtn" data-cmd="openEmModal"><span class="rico">⚡</span><span>ElectroMagnetic</span></button>
             <button class="rbtn" data-cmd="spawnSpringback"><span class="rico">↩</span><span>Constrained Springback</span></button>
           </div>
           <div class="rgroup-lbl">Interactions &amp; Chains</div>
@@ -348,11 +356,15 @@
           <select id="catFilterSel">
             <option value="all">All Objects</option>
             <option value="processes">Processes (32)</option>
-            <option value="materials">Materials</option>
-            <option value="machines">Presses / Machines</option>
-            <option value="friction">Lubricants / Friction</option>
-            <option value="springs">Die Springs</option>
-            <option value="presets">Saved View Presets</option>
+            <option value="materials">Material</option>
+            <option value="machines">Press</option>
+            <option value="friction">Friction</option>
+            <option value="springs">DieSpring</option>
+            <option value="em">Electromagnetic</option>
+            <option value="ic">InitialConditions</option>
+            <option value="thermal">Temperature</option>
+            <option value="geometry">Geometry</option>
+            <option value="presets">ResultViewSettings</option>
           </select>
         </div>
         <div id="objectCatalog" class="catalog-list"></div>
@@ -384,7 +396,13 @@
         <button data-ctab="material">Flow Curve &amp; Anisotropy</button>
         <button data-ctab="chain">Stage Control Chain</button>
         <button data-ctab="compare">2-Up Compare</button>
+        <span class="tile-tools">
+          <button type="button" class="tinybtn active" data-tile="single" title="Single Maximized Window">Single</button>
+          <button type="button" class="tinybtn" data-tile="split" title="Vertical Split Tiling">Split</button>
+          <button type="button" class="tinybtn" data-tile="grid" title="2×2 Automatic Tiling">2×2</button>
+        </span>
       </div>
+      <div id="mdiContainer" class="mdi-container">
 
       <!-- 3D Viewport -->
       <div id="viewport">
@@ -503,6 +521,7 @@
         </div>
         <div id="compareBody" class="compare-grid"></div>
       </div>
+      </div>
     </section>
 
     <!-- Right Dock: Postprocessing & Studies -->
@@ -605,6 +624,36 @@
   </div>
 </div>
 
+<!-- Geometry, Sheetmesher & Refinement Box Modal -->
+<div id="geomModal" class="modal hidden">
+  <div class="modalbg"></div>
+  <div class="modalbox wide">
+    <div class="modalhead">
+      <h2>Modify Geometry, Sheetmesher &amp; Refinement Box</h2>
+    </div>
+    <div id="geomModalBody"></div>
+    <div class="modalactions">
+      <button class="btn" id="btnGeomModalClose">Close</button>
+      <button class="btn primary" id="btnGeomModalApply">Apply</button>
+    </div>
+  </div>
+</div>
+
+<!-- Electromagnetic & Initial Conditions Modal -->
+<div id="emModal" class="modal hidden">
+  <div class="modalbg"></div>
+  <div class="modalbox">
+    <div class="modalhead">
+      <h2>ElectroMagnetic &amp; Initial Conditions</h2>
+    </div>
+    <div id="emModalBody"></div>
+    <div class="modalactions">
+      <button class="btn" id="btnEmModalClose">Close</button>
+      <button class="btn primary" id="btnEmModalApply">Apply</button>
+    </div>
+  </div>
+</div>
+
 <!-- Legend & Custom Formula Modal -->
 <div id="legendModal" class="modal hidden">
   <div class="modalbg"></div>
@@ -640,6 +689,8 @@
   <button data-ctx="rename">Rename Stage…</button>
   <button data-ctx="dup">Duplicate Stage to Chain</button>
   <hr>
+  <button data-ctx="geom">Modify Geometry / Sheetmesher Sides…</button>
+  <button data-ctx="em">ElectroMagnetic / Initial Conditions…</button>
   <button data-ctx="modelView">Show Model View (Dies / CAD)</button>
   <button data-ctx="resultView">Show Result View</button>
   <button data-ctx="report">Show Engineering Report</button>

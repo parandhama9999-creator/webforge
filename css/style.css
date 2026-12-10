@@ -232,14 +232,20 @@ body.theme-dark .warnitem.ok { color: #8ef0b6; }
 /* ---------- center area & viewport ---------- */
 #centerArea { display: flex; flex-direction: column; min-height: 0; min-width: 0; position: relative; }
 .center-tabs {
-  flex: 0 0 auto; display: flex; gap: 2px; padding: 0 8px;
+  flex: 0 0 auto; display: flex; align-items: center; gap: 2px; padding: 0 8px;
   background: var(--panel2); border-bottom: 1px solid var(--line);
 }
-.center-tabs button {
+.center-tabs button[data-ctab] {
   background: transparent; border: 0; border-bottom: 2px solid transparent;
   color: var(--muted); padding: 6px 10px; font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer;
 }
-.center-tabs button.active { color: var(--text); border-bottom-color: var(--accent2); }
+.center-tabs button[data-ctab].active { color: var(--text); border-bottom-color: var(--accent2); }
+.tile-tools { margin-left: auto; display: flex; gap: 3px; }
+.mdi-container { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; position: relative; }
+.mdi-container.tile-split { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); gap: 2px; background: var(--line); }
+.mdi-container.tile-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; background: var(--line); }
+.mdi-container.tile-split > *, .mdi-container.tile-grid > * { display: flex !important; flex-direction: column; min-height: 0; min-width: 0; }
+.mdi-container.tile-split #viewChain, .mdi-container.tile-split #viewCompare { display: none !important; }
 
 #viewport {
   flex: 1 1 auto; position: relative; min-height: 0;

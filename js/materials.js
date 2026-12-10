@@ -224,8 +224,29 @@ FS.materials = (function () {
     return pts;
   }
 
+  // Chemical composition (% wt, indicative handbook ranges) by material key.
+  const COMPOSITIONS = {
+    aisi1015: { Fe: 99.1, C: 0.15, Mn: 0.45, Si: 0.20 },
+    aisi1045: { Fe: 98.5, C: 0.45, Mn: 0.75, Si: 0.25 },
+    '42crmo4': { Fe: 97.1, C: 0.42, Cr: 1.05, Mo: 0.22, Mn: 0.75, Si: 0.25 },
+    '100cr6': { Fe: 96.8, C: 1.00, Cr: 1.45, Mn: 0.35, Si: 0.25 },
+    '20mncr5': { Fe: 97.1, C: 0.20, Mn: 1.25, Cr: 1.15, Si: 0.25 },
+    al6061o: { Al: 97.9, Mg: 1.0, Si: 0.6, Cu: 0.28, Cr: 0.2 },
+    al6061t6: { Al: 97.9, Mg: 1.0, Si: 0.6, Cu: 0.28, Cr: 0.2 },
+    al7075o: { Al: 90.0, Zn: 5.6, Mg: 2.5, Cu: 1.6, Cr: 0.23 },
+    cu110: { Cu: 99.9, O: 0.04 },
+    ti64hot: { Ti: 90.0, Al: 6.0, V: 4.0 },
+    ti64cold: { Ti: 90.0, Al: 6.0, V: 4.0 },
+    in718hot: { Ni: 52.5, Cr: 19.0, Fe: 18.5, Nb: 5.1, Mo: 3.0, Ti: 0.9, Al: 0.5 },
+    ss304: { Fe: 70.0, Cr: 19.0, Ni: 9.5, Mn: 1.0, Si: 0.4, C: 0.05 },
+    ss316l: { Fe: 67.0, Cr: 17.0, Ni: 12.0, Mo: 2.5, Mn: 1.1, C: 0.02 },
+  };
+  function composition(mat) {
+    return (mat && mat.comp) || COMPOSITIONS[mat && mat.key] || { Base: 100 };
+  }
+
   return {
     list: M, byKey, get, flow, meanFlow,
-    anisotropyCoeffs, hill48Params, directionalR, directionalYield, yieldLocus,
+    anisotropyCoeffs, hill48Params, directionalR, directionalYield, yieldLocus, composition,
   };
 })();

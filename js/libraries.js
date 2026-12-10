@@ -32,13 +32,42 @@ FS.libraries = (function () {
 
   /* ---------------- Die Springs Catalog ---------------- */
   const dieSprings = [
-    { key: 'iso_green', name: 'ISO Light (Green)', type: 'Coil', stiffness: 45, preload: 1.5, maxStroke: 28, dir: 'Z-' },
-    { key: 'iso_blue', name: 'ISO Medium (Blue)', type: 'Coil', stiffness: 95, preload: 3.0, maxStroke: 24, dir: 'Z-' },
-    { key: 'iso_red', name: 'ISO Heavy (Red)', type: 'Coil', stiffness: 185, preload: 6.0, maxStroke: 20, dir: 'Z-' },
-    { key: 'iso_yellow', name: 'ISO Extra-Heavy (Yellow)', type: 'Coil', stiffness: 320, preload: 10.0, maxStroke: 16, dir: 'Z-' },
-    { key: 'gas_15', name: 'Nitrogen Gas Spring 15 kN', type: 'Nitrogen Gas', stiffness: 120, preload: 15.0, maxStroke: 50, dir: 'Z-' },
-    { key: 'gas_50', name: 'Nitrogen Gas Spring 50 kN', type: 'Nitrogen Gas', stiffness: 280, preload: 50.0, maxStroke: 63, dir: 'Z-' },
-    { key: 'gas_100', name: 'Nitrogen Gas Spring 100 kN', type: 'Nitrogen Gas', stiffness: 460, preload: 100.0, maxStroke: 80, dir: 'Z-' },
+    { key: 'iso_green', name: 'ISO Light (Green)', type: 'Preloaded', stiffness: 45, preload: 1.5, displacement: 0, maxStroke: 28, dir: '-Z', relativeTo: 'Ground' },
+    { key: 'iso_blue', name: 'ISO Medium (Blue)', type: 'Preloaded', stiffness: 95, preload: 3.0, displacement: 0, maxStroke: 24, dir: '-Z', relativeTo: 'Ground' },
+    { key: 'iso_red', name: 'ISO Heavy (Red)', type: 'Preloaded', stiffness: 185, preload: 6.0, displacement: 0, maxStroke: 20, dir: '-Z', relativeTo: 'Ground' },
+    { key: 'iso_yellow', name: 'ISO Extra-Heavy (Yellow)', type: 'Released', stiffness: 320, preload: 10.0, displacement: 2.0, maxStroke: 16, dir: '-Z', relativeTo: 'LowerDie' },
+    { key: 'gas_15', name: 'Nitrogen Gas Spring 15 kN', type: 'Nitrogen Gas', stiffness: 120, preload: 15.0, displacement: 0, maxStroke: 50, dir: '-Z', relativeTo: 'Ground' },
+    { key: 'gas_50', name: 'Nitrogen Gas Spring 50 kN', type: 'Nitrogen Gas', stiffness: 280, preload: 50.0, displacement: 0, maxStroke: 63, dir: '-Z', relativeTo: 'Ground' },
+    { key: 'gas_100', name: 'Nitrogen Gas Spring 100 kN', type: 'Nitrogen Gas', stiffness: 460, preload: 100.0, displacement: 0, maxStroke: 80, dir: '-Z', relativeTo: 'Ground' },
+  ];
+
+  /* ---------------- Electromagnetic Catalog (RSW / Induction) ---------------- */
+  const electromagnetics = [
+    { key: 'rsw_std', name: 'RSW Constant 9.5 kA', application: 'Resistance welding', mode: 'Constant', current: 9.5, efficiency: 0.92, table: [[0, 9.5], [240, 9.5]] },
+    { key: 'rsw_pulse', name: 'RSW Two-Pulse Schedule', application: 'Resistance welding', mode: 'Table', current: 11.0, efficiency: 0.90, table: [[0, 7.5], [80, 11.0], [180, 11.0], [260, 6.0]] },
+    { key: 'rsw_al', name: 'RSW High-Current Al 18 kA', application: 'Resistance welding', mode: 'Table', current: 18.0, efficiency: 0.88, table: [[0, 14.0], [40, 18.0], [160, 18.0]] },
+  ];
+
+  /* ---------------- Initial Conditions & Thermal Presets ---------------- */
+  const initialConditions = [
+    { key: 'ic_annealed', name: 'Annealed (ε₀=0, ρ=1.00)', preStrain: 0.0, relDensity: 1.0, desc: 'Stress-free wrought billet or blank' },
+    { key: 'ic_preworked', name: 'Cold Pre-Worked (ε₀=0.25)', preStrain: 0.25, relDensity: 1.0, desc: 'Pre-strained billet / prior pass state' },
+    { key: 'ic_sinter', name: 'Powder Preform (ρ=0.86)', preStrain: 0.05, relDensity: 0.86, desc: 'Porous sintered preform for powder forging' },
+  ];
+
+  const thermalPresets = [
+    { key: 'tw_20', kind: 'tempWp', name: 'Workpiece Cold (20 °C)', temp: 20 },
+    { key: 'tw_650', kind: 'tempWp', name: 'Workpiece Warm (650 °C)', temp: 650 },
+    { key: 'tw_1150', kind: 'tempWp', name: 'Workpiece Hot Steel (1150 °C)', temp: 1150 },
+    { key: 'td_20', kind: 'tempDie', name: 'Die Ambient (20 °C)', temp: 20 },
+    { key: 'td_250', kind: 'tempDie', name: 'Die Preheated (250 °C)', temp: 250 },
+  ];
+
+  const geometryPresets = [
+    { key: 'geo_billet_40x60', name: 'Cylinder Billet Ø40 × 60 mm', d0: 40, h0: 60 },
+    { key: 'geo_billet_80x120', name: 'Heavy Billet Ø80 × 120 mm', d0: 80, h0: 120 },
+    { key: 'geo_sheet_2', name: 'Sheet Blank Ø120 × 2.0 mm', dia: 120, t0: 2.0 },
+    { key: 'geo_sheet_1', name: 'Thin Sheet Ø100 × 1.0 mm', dia: 100, t0: 1.0 },
   ];
 
   /* ---------------- Contact Table ---------------- */
@@ -435,9 +464,28 @@ ${modelCheck ? `<p class="meta">Model check: ${modelCheck.errors.length} error(s
     };
   }
 
+  function exportSolverDeck(projName, procKey, params, mat, contactTable, springs, extraState) {
+    const comp = FS.materials.composition ? FS.materials.composition(mat) : {};
+    const lines = [
+      `$ WebForge Solver Input Deck — ${projName || 'Untitled'}`,
+      `$ Process: ${procKey} | Date: ${new Date().toISOString()}`,
+      `PROCESS ${procKey}`,
+      `MATERIAL "${mat.name}" K=${mat.K} n=${mat.n} m=${mat.m} T0=${mat.T0} ANISO=${mat.anisoModel || 'hill48'}`,
+      `COMPOSITION ${Object.entries(comp).map(([k, v]) => `${k}=${v}`).join(' ')}`,
+      `INITIAL_CONDITIONS PRE_STRAIN=${(extraState && extraState.preStrain) || 0} REL_DENSITY=${(extraState && extraState.relDensity) || 1} DIE_TEMP=${(extraState && extraState.dieTemp) || 20}`,
+      `MESH METHOD=${(extraState && extraState.mesher) || 'AdvancingFrontQuad'} EDGE_ANGLE=${(extraState && extraState.edgeAngle) || 40} REFINE_BOX=${(extraState && extraState.refineBox) || 'None'}`,
+    ];
+    Object.entries(params || {}).forEach(([k, v]) => lines.push(`PARAM ${k} = ${v}`));
+    (contactTable || []).forEach((c) => lines.push(`CONTACT "${c.pair}" ON=${c.activated} TYPE=${c.type} FRIC=${c.friction} TOL=${c.tolerance}`));
+    (springs || []).forEach((s) => lines.push(`DIE_SPRING "${s.name}" QTY=${s.count || 1} TYPE=${s.type} DIR=${s.dir} PRELOAD=${s.preload} STIFF=${s.stiffness} REL=${s.relativeTo || 'Ground'}`));
+    lines.push('ENDDATA');
+    return lines.join('\n') + '\n';
+  }
+
   return {
-    machines, frictionPresets, dieSprings,
+    machines, frictionPresets, dieSprings, electromagnetics,
+    initialConditions, thermalPresets, geometryPresets,
     defaultContactTable, runModelCheck, evalFormula,
-    transferStageState, exportUNV, exportReportHTML, parseCAD,
+    transferStageState, exportUNV, exportReportHTML, exportSolverDeck, parseCAD,
   };
 })();
